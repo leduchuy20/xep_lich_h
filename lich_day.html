@@ -1267,7 +1267,8 @@
     for(const it of items){
       if(it.done || it.err || it.removed || it.started) continue;
       it.started=true;
-      try{ await processItem(it); delete it._ctx; paintItem(it); }
+      // giữ ảnh gốc + vị trí dòng tới lúc Lưu để cắt ảnh dòng (giai đoạn 3); bỏ mặt nạ dark/red cho nhẹ bộ nhớ
+      try{ await processItem(it); const X=it._ctx; it._ctx={G:{cv:X.G.cv, W:X.G.W, H:X.G.H}, cells:X.cells, s:X.s}; paintItem(it); }
       catch(e){ console.error(e); it.err=true; it.status='Lỗi: '+(e.message||e); paintStatus(it); }
       updSave();
     }
@@ -1421,10 +1422,73 @@
   }
   function soatEnqueue(ready){
     try{
-      const recs=ready.map(soatRecord).filter(Boolean); if(!recs.length) return;
+      const recs=ready.map(it=>{ const r=soatRecord(it); if(r) it._soatId=r.id; return r; }).filter(Boolean); if(!recs.length) return;
       const q=soatQ.load().concat(recs);
       if(!soatQ.save(q)) soatQ.save(recs);   // bộ nhớ trình duyệt đầy → giữ ít nhất đợt này
     }catch(e){ console.error('soat', e); }   // ghi thống kê lỗi không được làm hỏng việc Lưu lịch
+  }
+
+  /* ---------- 4c. Ảnh dòng đã soát → dữ liệu train lại model (giai đoạn 3) ----------
+     Lúc Lưu: với mỗi dòng OCR được giữ (st=ok), cắt ảnh từng dòng chữ của 7 cột LINE_FIELDS bằng lineCanvas
+     (y hệt ảnh trang đưa cho model lich3 và ảnh xuất train/) + nhãn = giá trị đã soát (gtLines).
+     Hàng đợi IndexedDB `lich_dong_q_v1` (Blob PNG) → LichSync đẩy lên bucket private `lich-dong`
+     (<user>/<soat_id>/<bi>_<cột>_<k>.png) + bảng lich_dong. Notebook Colab kéo về train tiếp. */
+  const DONG_MAX=8000;   // ~5 KB/ảnh → tối đa ~40 MB trong trình duyệt
+  const dongQ = (()=>{
+    const DB='lich_dong_q_v1', ST='q'; let dbp=null, n=0;
+    const open=()=> dbp = dbp || new Promise((res,rej)=>{
+      if(!window.indexedDB) return rej(new Error('Trình duyệt không có IndexedDB'));
+      const r=indexedDB.open(DB,1); r.onupgradeneeded=()=>r.result.createObjectStore(ST,{keyPath:'path'});
+      r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); });
+    const tx=(mode,fn)=>open().then(db=>new Promise((res,rej)=>{
+      const t=db.transaction(ST,mode), q=fn(t.objectStore(ST));
+      t.oncomplete=()=>res(q && 'result' in q ? q.result : undefined); t.onerror=t.onabort=()=>rej(t.error); }));
+    return {
+      get n(){ return n; },
+      async count(){ try{ n=await tx('readonly',s=>s.count()); }catch(e){ n=0; } return n; },
+      async add(list){ const room=Math.max(0, DONG_MAX-await this.count()), L=list.slice(0,room);
+        if(L.length) await tx('readwrite',s=>{ L.forEach(x=>s.put(x)); }); await this.count(); return L.length; },
+      take(k){ return tx('readonly',s=>s.getAll(null,k)); },
+      async drop(paths){ await tx('readwrite',s=>{ paths.forEach(p=>s.delete(p)); }); await this.count(); }
+    };
+  })();
+  dongQ.count();
+  const DONG_SF={date:['d'], tiet:['tiet','t0','t1'], mon:['mon'], pm:['pm'], lop:['lop'], gv:['gv'], tg:['tg']};
+  // gom việc (đồng bộ, rẻ) ngay lúc bấm Lưu — trước khi đóng màn nhập; cắt ảnh + ghi IndexedDB chạy nền sau
+  function dongJobs(it){
+    const X=it._ctx, O=it._orig; if(!X || !X.G || !X.G.cv || !O || !it._soatId) return [];
+    const kept=new Set(it.rows), seen=new Set(), jobs=[];
+    const val=(r,f)=>{ const v=r[f]; return typeof v==='string' ? v.trim() : v; };
+    O.rows.forEach(r=>{
+      if(!kept.has(r) || !r.keep || !r._o || r._bi==null) return;
+      const rv={d:r.d, tiet:val(r,'tiet'), t0:r.t0, t1:r.t1, mon:val(r,'mon'), pm:val(r,'pm'), lop:val(r,'lop'), gv:val(r,'gv'), tg:val(r,'tg')};
+      LINE_FIELDS.forEach(f=>{
+        const c=X.cells[f] && X.cells[f][r._bi]; if(!c || seen.has(c) || !c.lines.length || !c.boxes) return; seen.add(c);
+        const gts=gtLines(f, rv, c.lines.length); if(!gts) return;   // số dòng chữ trong ô không khớp nhãn → bỏ
+        const sf=DONG_SF[f], w=sf.some(x=>r._o.w.includes(x)), e=sf.some(x=>soatNorm(r._o.v[x])!==soatNorm(soatVal(r,x)));
+        c.boxes.forEach((b,k)=>{ const gt=String(gts[k]||'').trim(); if(!gt) return;
+          const raw=String(c.lines[k]||'');
+          jobs.push({path:`${it._soatId}/${r._bi}_${f}_${k}.png`, b, row:{soat_id:it._soatId, week_start:it.weekStart, school:it.school.sel,
+            f, bi:r._bi, k, gt, raw, model:it.lineModel||'', sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
+      });
+    });
+    return jobs.map(j=>({...j, G:X.G, s:X.s}));
+  }
+  async function dongEnqueue(jobs){
+    if(!jobs.length) return 0;
+    try{
+      const out=[];
+      for(let i=0;i<jobs.length;i++){
+        const j=jobs[i], cv=lineCanvas(j.G, j.b, j.s);
+        const blob=await new Promise(res=>cv.toBlob(res,'image/png')); if(!blob) continue;
+        out.push({path:j.path, blob, row:{...j.row, wpx:cv.width, hpx:cv.height}, t:Date.now()});
+        if(i%40===39) await new Promise(r=>setTimeout(r,0));   // nhường luồng cho giao diện
+      }
+      const n=await dongQ.add(out);
+      if(n<out.length) toast(`Hàng đợi ảnh dòng trong trình duyệt đã đầy (${DONG_MAX}) — đăng nhập cloud để đưa lên; ${out.length-n} ảnh dòng không được giữ.`);
+      if(A.afterDong) A.afterDong();
+      return n;
+    }catch(e){ console.error('dong', e); return 0; }   // lỗi ở đây không được ảnh hưởng lịch đã Lưu
   }
 
   /* ---------- 5. Lưu ---------- */
@@ -1480,10 +1544,12 @@
     });
     ov.weeks.sort((a,b)=>a.start.localeCompare(b.start));
     soatEnqueue(ready);   // trước saveOverlay → cùng đợt đồng bộ cloud
+    let dj=[]; try{ dj=ready.flatMap(dongJobs); }catch(e){ console.error('dong', e); }   // ảnh dòng (giai đoạn 3) — cắt sau, chạy nền
     if(!A.saveOverlay(ov)){ msg.textContent='Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?). Hãy dùng nút "Ghi ra lich_data.js".'; }
     const first=Object.values(groups)[0];
     items.forEach(i=>i.saved=true);
     closeImp(true);
+    if(dj.length) setTimeout(()=>dongEnqueue(dj), 50);
     A.refresh(first && first.start);
     toast(`Đã thêm ${ready.reduce((a,i)=>a+i.rows.filter(r=>r.keep).length,0)} tiết vào lịch.` + (window.LichSync && window.LichSync.on ? ' Đang đưa lên cloud…' : ' Nhớ bấm "Ghi ra lich_data.js" để lưu hẳn vào file.'));
   };
@@ -1583,7 +1649,7 @@ ${wk}
   }
   document.addEventListener('lich:render', paintPending);
   paintPending();
-  A.paintPending=paintPending; A.writeFile=writeFile; A.toast=toast; A.soatQ=soatQ;
+  A.paintPending=paintPending; A.writeFile=writeFile; A.toast=toast; A.soatQ=soatQ; A.dongQ=dongQ;
   /* ---------- 7. Chạy cả thư mục: benchmark + dữ liệu train ---------- */
   const bat=document.getElementById('bat'), batOut=document.getElementById('batOut'), batBtn=document.getElementById('batStart');
   const BF=['d','tiet','t0','t1','mon','pm','lop','gv','tg'];
@@ -1763,7 +1829,7 @@ ${wk}
   const {esc, iso, addDays, parseD} = A.h;
   const btn = document.getElementById('cloudBtn'), bg = document.getElementById('cloudBg'), dlg = document.getElementById('cloudDlg');
   const toast = t => A.toast ? A.toast(t) : alert(t);
-  let sb = null, user = null, busy = false, again = false, lastErr = '', libErr = '', pushT = null, lastPull = 0, connecting = false;
+  let sb = null, user = null, busy = false, again = false, upImg = 0, lastErr = '', libErr = '', pushT = null, lastPull = 0, connecting = false;
 
   const st = {
     load(){ try{ return JSON.parse(localStorage.getItem(SK)||'null') || {}; }catch(e){ return {}; } },
@@ -1795,7 +1861,8 @@ ${wk}
     const wk = Object.entries(localMap(ov)).filter(([k,v])=>sy[k]!==hEntry(v)).map(([k])=>k);
     const sc = Object.entries(ov.schools||{}).filter(([id,v])=>ss[id]!==hSchool(v)).map(([id])=>id);
     const q = A.soatQ ? A.soatQ.load().length : 0;   // kết quả soát chờ đưa lên (giai đoạn 2)
-    return {wk, sc, q, n: wk.length + sc.length + q};
+    const img = A.dongQ ? A.dongQ.n : 0;   // ảnh dòng chờ đưa lên (giai đoạn 3) — tính riêng, không cộng vào n
+    return {wk, sc, q, img, n: wk.length + sc.length + q};
   }
   // lịch tuần/trường đang hiển thị nhưng chưa có trong bản trình duyệt (đến từ lich_data.js)
   function fileEntries(){
@@ -1902,6 +1969,23 @@ ${wk}
           A.soatQ.drop(part.map(x=>x.id));
         }
       }
+      // 4) ảnh dòng đã soát (giai đoạn 3): ảnh vào bucket trước, rồi mới ghi dòng vào bảng → bảng không trỏ tới ảnh thiếu
+      if(A.dongQ && A.dongQ.n){
+        upImg = A.dongQ.n; paint();
+        for(let guard=0; guard<400; guard++){
+          const part = await A.dongQ.take(24); if(!part.length) break;
+          let i = 0;
+          const put = async ()=>{ while(i < part.length){ const x = part[i++];
+            const r = await sb.storage.from('lich-dong').upload(user.id+'/'+x.path, x.blob, {contentType:'image/png', upsert:true});
+            if(r.error) throw r.error; } };
+          await Promise.all([put(), put(), put(), put()]);
+          const r = await sb.from('lich_dong').upsert(part.map(x=>({...x.row, path:user.id+'/'+x.path, user_id:user.id})), {onConflict:'path', ignoreDuplicates:true});
+          if(r.error) throw r.error;
+          await A.dongQ.drop(part.map(x=>x.path));
+          paint();
+        }
+        upImg = 0;
+      }
       S.lastSync = new Date().toISOString(); lastPull = Date.now();
       const firstEmpty = opt.first && !rt.data.length && !rs.data.length && !S.askedUpload;
       if(firstEmpty) S.askedUpload = true;
@@ -1916,7 +2000,7 @@ ${wk}
       }
     }catch(e){ lastErr = errText(e); }
     finally{
-      busy = false; paint();
+      busy = false; upImg = 0; paint();
       if(again){ again = false; schedulePush(); }
     }
     return res;
@@ -1926,6 +2010,8 @@ ${wk}
   // mọi lần ghi bản trong trình duyệt (Lưu sau khi soát, Nạp file lịch…) → đưa lên cloud
   const origSave = A.saveOverlay;
   A.saveOverlay = o => { const r = origSave(o); schedulePush(); return r; };
+  A.afterDong = () => schedulePush();   // vừa thêm ảnh dòng vào hàng đợi (giai đoạn 3)
+  if(A.dongQ) A.dongQ.count().then(()=>paint());
 
   function ago(t){ if(!t) return 'chưa lần nào'; const s = Math.round((Date.now()-new Date(t))/1000);
     return s<60 ? 'vừa xong' : s<3600 ? Math.round(s/60)+' phút trước' : new Date(t).toLocaleString('vi-VN'); }
@@ -1933,9 +2019,10 @@ ${wk}
     let t, cls = '';
     if(user){
       const d = dirty();
-      if(busy){ t = '☁ Đang đồng bộ…'; }
-      else if(lastErr){ t = '☁ Chưa đồng bộ' + (d.n ? ` · ${d.n} chờ` : ''); cls = 'err'; }
+      if(busy){ t = upImg ? `☁ Đang đưa ảnh dòng (${upImg - d.img}/${upImg})…` : '☁ Đang đồng bộ…'; }
+      else if(lastErr){ t = '☁ Chưa đồng bộ' + (d.n||d.img ? ` · ${d.n + d.img} chờ` : ''); cls = 'err'; }
       else if(d.n){ t = `☁ ${d.n} chờ đưa lên`; cls = 'warn'; }
+      else if(d.img){ t = `☁ ${d.img} ảnh dòng chờ`; cls = 'warn'; }
       else { t = '☁ Đã đồng bộ'; cls = 'ok'; }
     } else if(connecting){ t = '☁ Đang kết nối…'; }
     else if(libErr){ t = '☁ Mất mạng'; cls = 'err'; }
@@ -1949,7 +2036,7 @@ ${wk}
   function close(){ bg.classList.remove('on'); view = 'main'; dlg.classList.remove('wide'); }
 
   /* ---- Thống kê OCR (giai đoạn 2): ô phải sửa lúc soát, lấy từ bảng lich_soat + hàng đợi chưa đưa lên ---- */
-  let view = 'main', statData = null, statErr = '', statBusy = false;
+  let view = 'main', statData = null, statErr = '', statBusy = false, dongStat = null;
   const SF = ['d','tiet','t0','t1','mon','pm','lop','gv','tg','dc'];
   const SFN = {d:'Ngày',tiet:'Tiết',t0:'Bắt đầu',t1:'Kết thúc',mon:'Môn',pm:'Phòng',lop:'Lớp',gv:'Giáo viên',tg:'Trợ giảng',dc:'Điều chỉnh (chữ đỏ)'};
   const pct = (a,b) => b ? (100*a/b).toLocaleString('vi-VN',{maximumFractionDigits:1})+'%' : '—';
@@ -1963,6 +2050,14 @@ ${wk}
       const have = new Set(r.data.map(x=>x.id));
       statData = r.data.concat(Q.filter(x=>!have.has(x.id)));
     }catch(e){ statErr = errText(e); statData = statData || Q; }
+    // ảnh dòng đã lên cloud (giai đoạn 3): đếm bằng head-count (API trả tối đa 1000 dòng/lần)
+    try{
+      const cnt = q => q.then(r=>{ if(r.error) throw r.error; return r.count||0; });
+      const base = () => sb.from('lich_dong').select('path', {count:'exact', head:true});
+      const LF = ['date','tiet','mon','pm','lop','gv','tg'];
+      const [tot, ed, ...per] = await Promise.all([cnt(base()), cnt(base().eq('e', true)), ...LF.map(f=>cnt(base().eq('f', f)))]);
+      dongStat = {tot, ed, per: Object.fromEntries(LF.map((f,i)=>[f, per[i]]))};
+    }catch(e){ dongStat = null; }
     statBusy = false; renderDlg();
   }
   function soatStats(recs){
@@ -2004,7 +2099,18 @@ ${wk}
       ${pairs.length ? `<table class="st-t"><tr><th>Cột</th><th>Trang đề xuất</th><th>Bạn sửa thành</th><th class="n">Lần</th></tr>
       ${pairs.map(([k,c])=>{ const [f,o,v] = k.split('\u0001'); return `<tr><td>${SFN[f]||esc(f)}</td><td>${code(o)}</td><td>${code(v)}</td><td class="n">${c}</td></tr>`; }).join('')}</table>` : '<div class="cinfo">Chưa có ô nào phải sửa.</div>'}
       <div class="cinfo">"Lọt" = ô bạn phải sửa mà trang không tô vàng — nên về 0. Dòng bỏ = dòng OCR đọc ra mà bạn xoá / bỏ tick.</div>
+      ${dongHTML()}
     </div>`;
+  }
+  function dongHTML(){
+    const wait = A.dongQ ? A.dongQ.n : 0, D = dongStat;
+    if(!D && !wait) return '';
+    const LFN = {date:'Ngày',tiet:'Tiết + giờ',mon:'Môn',pm:'Phòng',lop:'Lớp',gv:'Giáo viên',tg:'Trợ giảng'};
+    return `<h4>Ảnh dòng để train lại model OCR</h4>
+      <div class="cinfo">${D ? `Trên cloud: <b>${D.tot.toLocaleString('vi-VN')}</b> ảnh dòng (đã soát), trong đó <b>${D.ed}</b> dòng bạn phải sửa — loại quý nhất cho train.` : 'Chưa đọc được số ảnh dòng trên cloud.'}${wait ? ` Chờ đưa lên: <b>${wait}</b>.` : ''}
+        Đủ khoảng 500–1.000 dòng mới thì chạy notebook Colab (v8) để train tiếp <code>lich3</code> → model mới.</div>
+      ${D && D.tot ? `<table class="st-t"><tr>${Object.keys(LFN).map(f=>`<th class="n">${LFN[f]}</th>`).join('')}</tr>
+        <tr>${Object.keys(LFN).map(f=>`<td class="n">${D.per[f]||0}</td>`).join('')}</tr></table>` : ''}`;
   }
   function renderStats(){
     dlg.classList.add('wide');
@@ -2067,7 +2173,7 @@ ${wk}
     dlg.innerHTML = `<h3>Đồng bộ lịch qua cloud</h3>
       <div class="cinfo">Tài khoản: <b>${esc(user.email||'')}</b></div>
       <div class="cinfo">Đồng bộ gần nhất: <b>${esc(ago(S.user===user.id && S.lastSync))}</b>${busy?' · đang đồng bộ…':''}</div>
-      <div class="cinfo">${d.n ? `<b>${d.n}</b> mục đang chờ đưa lên cloud${d.q ? ` (${d.q} kết quả soát ảnh)` : ''}.` : 'Mọi thay đổi đã ở trên cloud.'}</div>
+      <div class="cinfo">${d.n ? `<b>${d.n}</b> mục đang chờ đưa lên cloud${d.q ? ` (${d.q} kết quả soát ảnh)` : ''}.` : 'Mọi thay đổi đã ở trên cloud.'}${d.img ? ` <b>${d.img}</b> ảnh dòng (dữ liệu train lại OCR) chờ đưa lên.` : ''}</div>
       ${nf ? `<div class="cinfo"><b>${nf}</b> lịch trường/tuần đang thấy trên trang lấy từ file <code>lich_data.js</code>, chưa có trên cloud.</div>` : ''}
       <div class="cmsg">${esc(lastErr)}</div>
       <div class="crow">
@@ -2087,7 +2193,7 @@ ${wk}
     dlg.querySelector('#cStat').onclick = ()=>{ view = 'stats'; statData = null; loadStats(); };
     dlg.querySelector('#cClose').onclick = close;
     dlg.querySelector('#cOut').onclick = async ()=>{
-      const n = dirty().n;
+      const dd = dirty(), n = dd.n + dd.img;
       if(n && !confirm(`Còn ${n} mục chưa đưa lên cloud — đăng xuất thì các mục này chỉ còn trong trình duyệt này. Vẫn đăng xuất?`)) return;
       try{ await sb.auth.signOut({scope:'local'}); }catch(e){}
       user = null;
@@ -2105,7 +2211,7 @@ ${wk}
   // tự đồng bộ: khi quay lại tab (≥60 s từ lần trước), khi có mạng lại, và mỗi phút nếu còn mục chờ / đang lỗi
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && user && Date.now()-lastPull > 60000) sync(); });
   window.addEventListener('online', ()=>{ if(user) sync(); else if(libErr && hasToken()) start(); });
-  setInterval(()=>{ if(user && !busy && navigator.onLine !== false && (lastErr || dirty().n)) sync(); }, 60000);
+  setInterval(()=>{ if(user && !busy && navigator.onLine !== false && (lastErr || dirty().n || dirty().img)) sync(); }, 60000);
 
   // chỉ tải thư viện khi đã từng đăng nhập (hoặc vừa bấm link xác nhận email) → người không dùng cloud không tốn mạng
   function start(){
