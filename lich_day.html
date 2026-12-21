@@ -747,7 +747,10 @@
     lineModel: 'lich3',
     lineLangPath: new URL('models', location.href).href,
     lineGzip: true,
-    lineWorkers: 0        // 0 = tự chọn theo số nhân CPU (tối đa 4)
+    lineWorkers: 0,       // 0 = tự chọn theo số nhân CPU (tối đa 4)
+    // model mới do notebook Colab v8 tự đưa lên (cách A): bucket công khai lich-model trên Supabase,
+    // <modelBase>/latest.json = {model:'lich4', …} → đọc <modelBase>/lich4.traineddata.gz; lỗi / không có → dùng lineModel ở trên
+    modelBase: 'https://hglyynenhefikddsxgsl.supabase.co/storage/v1/object/public/lich-model'
   }, window.OCR_CONFIG || {});
   const LINE_FIELDS = ['date','tiet','mon','pm','lop','gv','tg'];   // các cột model fine-tune đã học
   // cột nào dùng model nào + giới hạn ký tự (whitelist)
@@ -827,22 +830,44 @@
   }
   // nhóm worker đọc từng dòng bằng model fine-tune (psm 13)
   // file:// không tải được model (worker treo) → chỉ bật khi đường dẫn model là http(s)
-  let linePoolP = null; const LINE = {state: CFG.lineModel && /^https?:/.test(CFG.lineLangPath||'') ? 'chua' : 'tat', err: ''};
+  let linePoolP = null; const LINE = {state: CFG.lineModel && /^https?:/.test(CFG.lineLangPath||'') ? 'chua' : 'tat', err: '', model: CFG.lineModel};
+  // model mới nhất (cách A): đọc latest.json trong bucket công khai; không có / lỗi / quá 5 s → null (dùng model mặc định)
+  async function latestModel(){
+    if(!CFG.modelBase || !/^https?:/.test(CFG.modelBase)) return null;
+    try{
+      const ctl = new AbortController(), t = setTimeout(()=>ctl.abort(), 5000);
+      const r = await fetch(CFG.modelBase + '/latest.json', {cache:'no-store', signal:ctl.signal});
+      if(!r.ok){ clearTimeout(t); return null; }
+      const j = await r.json(), m = String(j && j.model || '');
+      if(!/^lich\d+$/.test(m) || m === CFG.lineModel){ clearTimeout(t); return null; }
+      // file model phải có thật: tesseract.js gặp 404 không báo lỗi mà treo tới hết 120 s
+      const h = await fetch(CFG.modelBase + '/' + m + '.traineddata.gz', {method:'HEAD', cache:'no-store', signal:ctl.signal}); clearTimeout(t);
+      return h.ok ? m : null;
+    }catch(e){ return null; }
+  }
   async function getLinePool(){
     if(!linePoolP) linePoolP = (async()=>{
       if(!window.Tesseract) await loadScript(CFG.scriptUrl);
       const n = Math.max(1, Math.min(4, CFG.lineWorkers || Math.floor((navigator.hardwareConcurrency||4)/2)));
-      const opts = { logger: m => progHook && progHook(m), langPath: CFG.lineLangPath, gzip: CFG.lineGzip!==false };
-      ['workerPath','corePath','cacheMethod'].forEach(k=>{ if(CFG[k]!==undefined) opts[k]=CFG[k]; });
-      const mk = async()=>{
-        let w;
-        try { w = await Tesseract.createWorker(CFG.lineModel, 1, opts); }
-        catch(e){ opts.cacheMethod='none'; w = await Tesseract.createWorker(CFG.lineModel, 1, opts); }
-        await w.setParameters({ tessedit_pageseg_mode:'13' });
-        return w;
+      const load = async(name, path, gzip)=>{
+        const opts = { logger: m => progHook && progHook(m), langPath: path, gzip };
+        ['workerPath','corePath','cacheMethod'].forEach(k=>{ if(CFG[k]!==undefined) opts[k]=CFG[k]; });
+        const mk = async()=>{
+          let w;
+          try { w = await Tesseract.createWorker(name, 1, opts); }
+          catch(e){ opts.cacheMethod='none'; w = await Tesseract.createWorker(name, 1, opts); }
+          await w.setParameters({ tessedit_pageseg_mode:'13' });
+          return w;
+        };
+        const first = await Promise.race([mk(), new Promise((_,rej)=>setTimeout(()=>rej(new Error('Tải model '+name+' quá 120 giây')), 120000))]);   // worker đầu tải + cache model, các worker sau lấy từ cache
+        return [first, ...await Promise.all(Array.from({length:n-1}, mk))];
       };
-      const first = await Promise.race([mk(), new Promise((_,rej)=>setTimeout(()=>rej(new Error('Tải model quá 120 giây')), 120000))]);   // worker đầu tải + cache model, các worker sau lấy từ cache
-      return [first, ...await Promise.all(Array.from({length:n-1}, mk))];
+      const m = await latestModel();
+      if(m){
+        try{ const ws = await load(m, CFG.modelBase, true); LINE.model = m; return ws; }
+        catch(e){ console.warn('Không tải được model mới '+m+' → dùng '+CFG.lineModel, e); }
+      }
+      const ws = await load(CFG.lineModel, CFG.lineLangPath, CFG.lineGzip!==false); LINE.model = CFG.lineModel; return ws;
     })();
     try { const ws = await linePoolP; LINE.state='on'; return ws; }
     catch(e){ linePoolP=null; LINE.state='loi'; LINE.err=(e&&e.message)||String(e); throw e; }
@@ -1024,13 +1049,13 @@
       LINE_FIELDS.forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c);
         c.boxes.forEach((b,k)=>jobs.push({c, k, cv:lineCanvas(G,b,s)})); }));
       try{
-        if(LINE.state==='chua') set('Đang tải model '+CFG.lineModel+'…', 56);
-        await readLines(jobs, (d,n)=>{ if(d%8===0||d===n) set(`Đang đọc lại dòng ${d}/${n} (model ${CFG.lineModel})…`, 56+Math.round(d/n*39)); });
+        if(LINE.state==='chua') set('Đang tải model đọc dòng…', 56);
+        await readLines(jobs, (d,n)=>{ if(d%8===0||d===n) set(`Đang đọc lại dòng ${d}/${n} (model ${LINE.model})…`, 56+Math.round(d/n*39)); });
         jobs.forEach(j=>{ const c=j.c; if(!c.raw) { c.raw=c.lines.slice(); c.lconf=c.lines.map(()=>c.conf); }
           if(j.text){ c.lines[j.k]=j.text; c.lconf[j.k]=j.conf; } });
         seen.forEach(c=>{ if(c.lconf){ c.conf=Math.min(...c.lconf); c.avg=c.lconf.reduce((a,v)=>a+v,0)/c.lconf.length; } });
-        it.lineModel = CFG.lineModel;
-      }catch(e){ console.warn('Không dùng được model '+CFG.lineModel+' → đọc bằng vie/eng như cũ:', e); }
+        it.lineModel = LINE.model;
+      }catch(e){ console.warn('Không dùng được model đọc dòng → đọc bằng vie/eng như cũ:', e); }
     }
     const redCols=['tiet','mon','pm','lop','gv','tg'].filter(f=>idx[f]!==undefined).map(f=>G.cols[idx[f]]);
     const reds=bands.map(b=>redCols.reduce((a,c)=>a+redCount(G,b,c),0));
