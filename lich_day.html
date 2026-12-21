@@ -1099,6 +1099,59 @@
     return s.split(' ').map(t=>{ for(let k=3;k>=1;k--){ while(t.length>=2*k+1){ const u=unacc(t).toLowerCase();
       if(u.slice(-k)===u.slice(-2*k,-k)) t=t.slice(0,-k); else break; } } return t; }).join(' ');
   }
+  // B0: chính tả âm tiết tiếng Việt (bỏ dấu thanh, giữ ă â ê ô ơ ư) — để sửa chữ OCR đọc thừa trong tên mới ("Hưung", "Tiếnế")
+  const VN_F='(?:ch|nh|ng|[cmnpt])';
+  const VN_RE=new RegExp('^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdđghklmnprstvx])?(?:'
+    +'(?:uôi|ươi|ươu|iêu|yêu|oai|oay|oao|oeo|uây|uya|uyu|ai|ao|au|ay|âu|ây|eo|êu|ia|iu|oi|ôi|ơi|ui|ưi|ưu|ua|ưa)'   // không có âm cuối
+    +'|(?:oa|oe|oo|uê|uy|a|e|ê|i|o|ô|ơ|u|ư|y)'+VN_F+'?'                                                       // âm cuối tuỳ
+    +'|(?:uyê|iê|yê|uô|ươ|oă|uâ|ă|â)'+VN_F+')$');                                                            // bắt buộc âm cuối
+  const vnBase = t => t.normalize('NFD').replace(/[\u0300\u0301\u0303\u0309\u0323]/g,'').normalize('NFC').toLowerCase();
+  const vnOk = t => VN_RE.test(vnBase(t));
+  const nDia = s => (s.normalize('NFD').match(/[\u0300-\u036f]/g)||[]).length + (s.match(/[đĐ]/g)||[]).length;
+  // chữ sai chính tả → bỏ 1 ký tự cho ra chữ đúng; nhiều cách thì lấy cách giữ nhiều dấu hơn ("Hưung" → "Hưng", không "Hung"); vẫn hoà thì để nguyên
+  function vnFixTok(t){
+    t=t.normalize('NFC'); if(!/^[a-zA-ZÀ-ỹđĐ]+$/.test(t) || vnOk(t) || [...t].slice(1).some(ch=>ch!==ch.toLowerCase())) return t;
+    const pick = c => { c=[...new Set(c.filter(u=>u && vnOk(u)))].sort((a,b)=>nDia(b)-nDia(a));
+      return !c.length || (c.length>1 && nDia(c[0])===nDia(c[1])) ? null : c[0]; };
+    // bỏ 1 ký tự; không được thì bỏ 2 ký tự lặp lại 2 ký tự ngay trước ("Tuấnan" → "Tuấn")
+    const u=vnBase(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    return pick([...t].map((_,i)=>t.slice(0,i)+t.slice(i+1)))
+      || pick([...t].map((_,i)=>i>=2 && i+2<=t.length && u.slice(i,i+2)===u.slice(i-2,i) ? t.slice(0,i)+t.slice(i+2) : '')) || t;
+  }
+  // "LêAnh" (OCR dính 2 chữ) → "Lê Anh" nếu cả 2 đều đúng chính tả
+  const vnSplit = s => s.split(' ').map(t=>{ const c=[...t], i=c.findIndex((ch,k)=>k>0 && ch!==ch.toLowerCase() && c[k-1]===c[k-1].toLowerCase() && c[k-1]!==c[k-1].toUpperCase());
+    if(i<0) return t; const x=c.slice(0,i).join(''), y=c.slice(i).join(''); return vnOk(x) && vnOk(y) ? x+' '+y : t; }).join(' ');
+  // B0: tên MỚI (chưa có trong lịch đã lưu) đọc lệch nhau giữa các dòng của cùng ảnh → sửa chính tả từng chữ rồi lấy cách viết chung.
+  // Chỉ gộp khi chữ cuối (tên) giống hệt (bỏ dấu) sau khi sửa và các chữ còn lại gần giống; ô vẫn tô vàng (tên chưa gặp).
+  function mergeNewNames(rows){
+    const occ=[];
+    rows.forEach(r=>{ if(r._nw.gv && r.gv) occ.push({r, f:'gv', i:0}); r._tgL.forEach((v,i)=>{ if(r._nw.tg[i]) occ.push({r, f:'tg', i}); }); });
+    if(!occ.length) return;
+    const get = o => o.f==='gv' ? o.r.gv : o.r._tgL[o.i];
+    occ.forEach(o=>{ o.raw=get(o); o.t=vnSplit(o.raw).split(' ').map(vnFixTok); });
+    const par=occ.map((_,i)=>i), find=i=>par[i]===i?i:(par[i]=find(par[i]));
+    const near=(a,b)=>{ if(a.length!==b.length || a.length<2) return false;
+      return a.every((x,k)=>{ const p=key(x), q=key(b[k]); return k===a.length-1 ? p===q : 1-lev(p,q)/Math.max(p.length,q.length,1)>=0.5; })
+        && sim(a.join(' '), b.join(' '))>=0.8; };
+    for(let i=0;i<occ.length;i++) for(let j=i+1;j<occ.length;j++) if(near(occ[i].t, occ[j].t)) par[find(j)]=find(i);
+    const groups={}; occ.forEach((o,i)=>(groups[find(i)]=groups[find(i)]||[]).push(o));
+    Object.values(groups).forEach(g=>{
+      const name=g[0].t.map((_,k)=>{ const cnt={}; g.forEach((o,n)=>{ const t=o.t[k]; cnt[t]=cnt[t]||{n:0, first:n}; cnt[t].n++; });
+        return Object.entries(cnt).sort((a,b)=>(vnOk(b[0])-vnOk(a[0])) || (b[1].n-a[1].n) || (nDia(b[0])-nDia(a[0])) || (a[1].first-b[1].first))[0][0]; }).join(' ');
+      const alt=[...new Set(g.map(o=>o.raw))].filter(x=>x!==name);
+      g.forEach(o=>{ if(o.raw===name) return;
+        if(o.f==='gv') o.r.gv=name; else o.r._tgL[o.i]=name;
+        (o.r._nwFix=o.r._nwFix||{})[o.f]=1;
+        o.r._nwNote=(o.r._nwNote||{}); (o.r._nwNote[o.f]=o.r._nwNote[o.f]||[]).push(o.raw); });
+      g.forEach(o=>{ if(g.length>1 && alt.length) o.r._nwAlt=(o.r._nwAlt||{}), o.r._nwAlt[o.f]=g.length; });
+    });
+    rows.forEach(r=>{
+      const note=f=>(r._nwNote&&r._nwNote[f] ? ' (OCR đọc: '+r._nwNote[f].join(', ')+')' : '')
+        + (r._nwAlt&&r._nwAlt[f] ? ' — đã gộp cách đọc của '+r._nwAlt[f]+' ô cùng tên trong ảnh' : '');
+      if(r._nw.gv && (note('gv'))) r.flags.gv='Tên chưa gặp — kiểm tra lại (giáo viên mới?)'+note('gv');
+      if(r._tgW.some(Boolean)){ r.tg=r._tgL.join(', '); r.flags.tg='Tên chưa gặp: '+r._tgL.filter((_,i)=>r._tgW[i]).join(', ')+note('tg'); }
+    });
+  }
   function fixName(raw, K){
     const cleaned=(raw||'').replace(/[|_~*"“”]/g,' ').replace(/\s+/g,' ').trim().replace(/[.,;:!]+$/,'').trim();
     if(!cleaned || !/[a-zA-ZÀ-ỹ]/.test(cleaned)) return {v:''};
@@ -1128,9 +1181,12 @@
     const school = parseSchool(topText, K);
     const topDates=[...topText.matchAll(DATE_RE)].map(dmy).filter(Boolean);
     let wkStart = topDates.length ? monday(topDates[0]) : null;
+    const wkTop = !!wkStart;
     if(!wkStart){
-      const ds=[]; bands.forEach((_,bi)=>[...txt('date',bi).matchAll(DATE_RE)].map(dmy).filter(Boolean).forEach(d=>ds.push(d)));
-      if(ds.length) wkStart = monday(ds.sort((a,b)=>a-b)[0]);
+      // B0: tuần = tuần có nhiều ngày đọc được nhất (trước: ngày nhỏ nhất → 1 ngày đọc sai kéo lệch cả tuần)
+      const cnt={}; bands.forEach((_,bi)=>[...txt('date',bi).matchAll(DATE_RE)].map(dmy).filter(Boolean).forEach(d=>{ const k=iso(monday(d)); cnt[k]=(cnt[k]||0)+1; }));
+      const top=Object.entries(cnt).sort((a,b)=>(b[1]-a[1]) || (a[0]<b[0]?-1:1))[0];
+      if(top) wkStart = parseD(top[0]);
     }
     it.school = { sel: school.id || '__new', name: school.name, addr: school.id ? (K.schools[school.id].addr||school.addr) : school.addr, score: school.score };
     it.weekStart = wkStart ? iso(wkStart) : '';
@@ -1151,7 +1207,14 @@
       const m=[...dRaw.matchAll(DATE_RE)].map(dmy).filter(Boolean)[0];
       const tm=u.match(/th[uo]\s*([2-7])/), cn=/\bcn\b|chu nhat/.test(u);
       const thuIdx = tm ? (+tm[1]-2) : (cn?6:null);
-      if(m){ r.d=iso(m); if(thuIdx!==null && (m.getDay()+6)%7!==thuIdx) r.flags.d='Ngày và "Thứ" không khớp nhau'; }
+      const inWk = d => wkStart && iso(d)>=iso(wkStart) && iso(d)<=iso(addDays(wkStart,6));
+      if(m && !inWk(m) && thuIdx!==null && wkStart){
+        // B0: ngày đọc ra nằm ngoài tuần (vd "2/12/20266" thay "25/12/2026") → lấy theo "Thứ X" + tuần
+        const gd=addDays(wkStart,thuIdx), a=String(gd.getDate()), o=String(m.getDate());
+        r.d=iso(gd); const why='OCR đọc "'+dRaw.replace(/\s+/g,' ').trim()+'" (ngoài tuần) — lấy theo "'+(cn?'CN':'Thứ '+tm[1])+'"';
+        if(wkTop && gd.getMonth()===m.getMonth() && (a.includes(o) || o.includes(a))) r.fixed.d=why; else r.flags.d=why+' — kiểm tra';
+      }
+      else if(m){ r.d=iso(m); if(thuIdx!==null && (m.getDay()+6)%7!==thuIdx) r.flags.d='Ngày và "Thứ" không khớp nhau'; }
       else if(thuIdx!==null && wkStart){ r.d=iso(addDays(wkStart,thuIdx)); r.fixed.d='Suy ra từ "'+(cn?'CN':'Thứ '+tm[1])+'"'; }
       else { r.d=prevDate; r.flags.d='Không đọc được ngày'; }
       prevDate=r.d;
@@ -1218,8 +1281,9 @@
       r.gv=g.v; if(g.fixed) r.fixed.gv='OCR đọc: '+g.fixed; if(g.warn) r.flags.gv=g.warn; r.kind={}; if(g.isNew) r.kind.gv='newname';
       // trợ giảng (mỗi dòng 1 người)
       const tgs=[], tgFix=[], tgWarn=[];
-      txt('tg',bi).split('\n').forEach(line=>{ const x=fixName(line,K); if(x.v){ tgs.push(x.v); if(x.fixed) tgFix.push(x.fixed); if(x.warn) tgWarn.push(x.v); } });
-      r.tg=tgs.join(', ');
+      r._nw={gv:!!g.isNew, tg:[]}; r._tgW=[];
+      txt('tg',bi).split('\n').forEach(line=>{ const x=fixName(line,K); if(x.v){ tgs.push(x.v); r._nw.tg.push(!!x.isNew); r._tgW.push(!!x.warn); if(x.fixed) tgFix.push(x.fixed); if(x.warn) tgWarn.push(x.v); } });
+      r.tg=tgs.join(', '); r._tgL=tgs;
       if(tgFix.length) r.fixed.tg='OCR đọc: '+tgFix.join(', ');
       if(tgWarn.length){ r.flags.tg='Tên chưa gặp: '+tgWarn.join(', '); r.kind.tg='newname'; }
       r.dc=!!reds[bi];
@@ -1227,6 +1291,7 @@
       rows.push(r);
       r._bi=bi;
     });
+    mergeNewNames(rows);
     // môn thiếu chữ đầu (vd "GS6 LV2"): ghép theo kiểu môn phổ biến trong ảnh
     const pref={}; rows.forEach(r=>{ const m=/^(IC3.*?)\s*LV\d$/.exec(r.mon); if(m) pref[m[1]]=(pref[m[1]]||0)+1; });
     const topPref=Object.entries(pref).sort((a,b)=>b[1]-a[1])[0];
