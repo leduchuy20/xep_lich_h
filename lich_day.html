@@ -202,6 +202,15 @@
   .cdlg .cmsg.ok{color:var(--green)}
   .cdlg .cinfo{font-size:13px;color:var(--muted);margin:4px 0}
   .cdlg .cinfo b{color:var(--ink)}
+  .cdlg.wide{max-width:780px}
+  .cdlg .stwrap{max-height:64vh;overflow:auto;margin-top:6px}
+  .cdlg h4{margin:14px 0 2px;font-size:14px}
+  .cdlg .st-t{width:100%;border-collapse:collapse;font-size:12.5px;margin:4px 0 6px}
+  .cdlg .st-t th,.cdlg .st-t td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+  .cdlg .st-t th{font-weight:600;color:var(--muted);white-space:nowrap}
+  .cdlg .st-t td.n,.cdlg .st-t th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .cdlg .st-t td.hi{color:var(--red);font-weight:600}
+  .cdlg .st-t code{font-family:inherit;font-size:12px;background:var(--line);padding:0 4px;border-radius:4px;white-space:pre-wrap}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:80;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:90vw}
 
   .imp{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:60;display:none;overflow:auto;padding:24px 16px}
@@ -961,7 +970,7 @@
   /* ---------- 2. Đọc ảnh ---------- */
   async function processItem(it){
     const set = (txt, p) => { it.status=txt; if(p!==undefined) it.prog=p; paintStatus(it); };
-    set('Đang mở ảnh…', 2);
+    set('Đang mở ảnh…', 2); it._t0=Date.now();
     const img = await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('Không mở được ảnh.')); im.src=it.url; });
     set('Đang tìm bảng…', 5);
     await new Promise(r=>setTimeout(r,20));
@@ -1030,7 +1039,7 @@
     it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel};
     parse(it, bands, cells, reds.map(r=>r>=redThr), topText);
     it._ctx={G, cells, bands, s};
-    it.done=true; it.prog=100;
+    it.done=true; it.prog=100; it._tDone=Date.now();
     const nw=it.rows.reduce((a,r)=>a+Object.keys(r.flags).length,0);
     it.status = `Xong · ${it.rows.length} dòng` + (nw?` · ${nw} ô cần kiểm tra`:' · không có ô nào cần kiểm tra')
       + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'');
@@ -1214,6 +1223,9 @@
       const dates=[...new Set(rows.filter(x=>c.block.includes(x._bi)).map(x=>x.d))].filter(Boolean);
       dates.forEach(d=>notes.push({d, text:nice, cancel}));
     });
+    // giai đoạn 2: nhớ bản trang đề xuất (trước khi soát) để biết lúc Lưu ô nào người dùng phải sửa
+    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed) }; });
+    it._orig={rows:rows.slice(), sel:it.school.sel, name:it.school.name, weekStart:it.weekStart};
     it.rows=rows; it.notes=notes;
   }
 
@@ -1365,6 +1377,56 @@
     saveBtn.textContent = ready.length>1 ? `Lưu ${ready.length} ảnh vào lịch` : 'Lưu vào lịch';
   }
 
+  /* ---------- 4b. Ghi lại kết quả soát (giai đoạn 2) ----------
+     Mỗi ảnh đã Lưu = 1 bản ghi {id, week_start, school, model, ms_ocr, ms_review, n_rows, cells[]};
+     cells: {bi: dòng OCR, f: cột, raw: OCR thô của cột nguồn, o: trang đề xuất, v: bạn lưu, w: tô vàng, x: tự sửa, e: phải sửa,
+             st: ok | off (bỏ tick) | del (xoá dòng) | add (dòng tự thêm) | meta (trường/tuần)}; dòng ok không có v = giữ nguyên o.
+     Hàng đợi trong trình duyệt (lich_soat_q_v1) → LichSync đẩy lên bảng lich_soat. */
+  const SQK='lich_soat_q_v1', SQMAX=30;   // ~0,7 KB mỗi dòng lịch → tối đa ~1–2 MB
+  const SOAT_F=['d','tiet','t0','t1','mon','pm','lop','gv','tg','dc'];
+  const SOAT_SRC={d:'date',tiet:'tiet',mon:'mon',pm:'pm',lop:'lop',gv:'gv',tg:'tg'};
+  const soatNorm = s => String(s==null?'':s).replace(/\s*,\s*/g,', ').replace(/\s+/g,' ').trim();
+  const soatVal = (r,f) => f==='dc' ? (r.dc?'1':'') : String(r[f]==null?'':r[f]);
+  const uuid = () => { if(window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    const b=crypto.getRandomValues(new Uint8Array(16)); b[6]=b[6]&15|64; b[8]=b[8]&63|128;
+    const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join(''); return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20); };
+  const soatQ = {
+    load(){ try{ return JSON.parse(localStorage.getItem(SQK)||'[]'); }catch(e){ return []; } },
+    save(a){ try{ localStorage.setItem(SQK, JSON.stringify(a.slice(-SQMAX))); return true; }catch(e){ return false; } },
+    drop(ids){ const s=new Set(ids); this.save(this.load().filter(x=>!s.has(x.id))); }
+  };
+  function soatRecord(it){
+    const O=it._orig; if(!O || !O.rows) return null;
+    const kept=new Set(it.rows), cells=[];
+    O.rows.forEach(r=>{
+      const st = !kept.has(r) ? 'del' : (r.keep ? 'ok' : 'off');
+      SOAT_F.forEach(f=>{
+        const c={bi:r._bi, f, o:r._o.v[f], st}, v = st==='ok' ? soatVal(r,f) : null;
+        if(v!==null && v!==c.o) c.v=v;            // v chỉ ghi khi khác o (đỡ tốn chỗ); dòng del/off không có v
+        if(r._o.raw[f]!==undefined) c.raw=r._o.raw[f];
+        if(r._o.w.includes(f)) c.w=1;
+        if(r._o.x.includes(f)) c.x=1;
+        if(v!==null && soatNorm(c.o)!==soatNorm(v)) c.e=1;
+        cells.push(c);
+      });
+    });
+    it.rows.forEach(r=>{ if(r._o || !r.keep) return; SOAT_F.forEach(f=>cells.push({bi:null, f, o:null, v:soatVal(r,f), st:'add'})); });
+    const o0 = O.sel==='__new' ? '__new:'+(O.name||'') : O.sel, v0 = it.school.sel;
+    const eSch = O.sel==='__new' ? !it._wasNew : O.sel!==v0;
+    cells.push({f:'truong', o:o0, v:v0, st:'meta', ...(eSch?{e:1}:{})});
+    cells.push({f:'tuan', o:O.weekStart||'', v:it.weekStart, st:'meta', ...((O.weekStart||'')!==it.weekStart?{e:1}:{})});
+    return { id:uuid(), saved_at:new Date().toISOString(), week_start:it.weekStart, school:v0, file_name:String(it.name||'').slice(0,200),
+      model:it.lineModel||'', ms_ocr: it._t0&&it._tDone ? it._tDone-it._t0 : null, ms_review: it._tDone ? Date.now()-it._tDone : null,
+      n_rows:O.rows.length, cells };
+  }
+  function soatEnqueue(ready){
+    try{
+      const recs=ready.map(soatRecord).filter(Boolean); if(!recs.length) return;
+      const q=soatQ.load().concat(recs);
+      if(!soatQ.save(q)) soatQ.save(recs);   // bộ nhớ trình duyệt đầy → giữ ít nhất đợt này
+    }catch(e){ console.error('soat', e); }   // ghi thống kê lỗi không được làm hỏng việc Lưu lịch
+  }
+
   /* ---------- 5. Lưu ---------- */
   function genId(name, used){
     const words=key(name).replace(/\b(thcs|th|thpt|truong|ph)\b/g,' ').trim().split(/\s+/).filter(Boolean);
@@ -1388,7 +1450,7 @@
     const groups={};
     ready.forEach(it=>{
       let sid=it.school.sel;
-      if(sid==='__new'){
+      if(sid==='__new'){ it._wasNew=true;
         // trường mới trùng tên với ảnh khác cùng đợt?
         const same=Object.entries(ov.schools).find(([id,S])=>key(S.full)===key(it.school.name));
         sid = same ? same[0] : genId(it.school.name, usedIds);
@@ -1417,6 +1479,7 @@
       w.schools[g.sid]={sessions:ss, notes:nn};
     });
     ov.weeks.sort((a,b)=>a.start.localeCompare(b.start));
+    soatEnqueue(ready);   // trước saveOverlay → cùng đợt đồng bộ cloud
     if(!A.saveOverlay(ov)){ msg.textContent='Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?). Hãy dùng nút "Ghi ra lich_data.js".'; }
     const first=Object.values(groups)[0];
     items.forEach(i=>i.saved=true);
@@ -1520,7 +1583,7 @@ ${wk}
   }
   document.addEventListener('lich:render', paintPending);
   paintPending();
-  A.paintPending=paintPending; A.writeFile=writeFile; A.toast=toast;
+  A.paintPending=paintPending; A.writeFile=writeFile; A.toast=toast; A.soatQ=soatQ;
   /* ---------- 7. Chạy cả thư mục: benchmark + dữ liệu train ---------- */
   const bat=document.getElementById('bat'), batOut=document.getElementById('batOut'), batBtn=document.getElementById('batStart');
   const BF=['d','tiet','t0','t1','mon','pm','lop','gv','tg'];
@@ -1731,7 +1794,8 @@ ${wk}
     const sameUser = user && S.user===user.id, sy = sameUser ? (S.synced||{}) : {}, ss = sameUser ? (S.schools||{}) : {};
     const wk = Object.entries(localMap(ov)).filter(([k,v])=>sy[k]!==hEntry(v)).map(([k])=>k);
     const sc = Object.entries(ov.schools||{}).filter(([id,v])=>ss[id]!==hSchool(v)).map(([id])=>id);
-    return {wk, sc, n: wk.length + sc.length};
+    const q = A.soatQ ? A.soatQ.load().length : 0;   // kết quả soát chờ đưa lên (giai đoạn 2)
+    return {wk, sc, q, n: wk.length + sc.length + q};
   }
   // lịch tuần/trường đang hiển thị nhưng chưa có trong bản trình duyệt (đến từ lich_data.js)
   function fileEntries(){
@@ -1828,6 +1892,16 @@ ${wk}
         if(r.error) throw r.error;
         d.wk.forEach(k=>{ S.synced[k] = hEntry(L2[k]); });
       }
+      // 3) kết quả soát (giai đoạn 2) — id sinh ở trình duyệt nên đẩy lại không bị trùng
+      if(A.soatQ){
+        const Q = A.soatQ.load();
+        for(let i=0; i<Q.length; i+=20){
+          const part = Q.slice(i, i+20);
+          const r = await sb.from('lich_soat').upsert(part.map(x=>({...x, user_id:user.id})), {onConflict:'id', ignoreDuplicates:true});
+          if(r.error) throw r.error;
+          A.soatQ.drop(part.map(x=>x.id));
+        }
+      }
       S.lastSync = new Date().toISOString(); lastPull = Date.now();
       const firstEmpty = opt.first && !rt.data.length && !rs.data.length && !S.askedUpload;
       if(firstEmpty) S.askedUpload = true;
@@ -1872,7 +1946,79 @@ ${wk}
     renderDlg();
   }
 
-  function close(){ bg.classList.remove('on'); }
+  function close(){ bg.classList.remove('on'); view = 'main'; dlg.classList.remove('wide'); }
+
+  /* ---- Thống kê OCR (giai đoạn 2): ô phải sửa lúc soát, lấy từ bảng lich_soat + hàng đợi chưa đưa lên ---- */
+  let view = 'main', statData = null, statErr = '', statBusy = false;
+  const SF = ['d','tiet','t0','t1','mon','pm','lop','gv','tg','dc'];
+  const SFN = {d:'Ngày',tiet:'Tiết',t0:'Bắt đầu',t1:'Kết thúc',mon:'Môn',pm:'Phòng',lop:'Lớp',gv:'Giáo viên',tg:'Trợ giảng',dc:'Điều chỉnh (chữ đỏ)'};
+  const pct = (a,b) => b ? (100*a/b).toLocaleString('vi-VN',{maximumFractionDigits:1})+'%' : '—';
+  const vnD = k => /^\d{4}-\d{2}-\d{2}$/.test(k||'') ? k.split('-').reverse().join('/') : (k||'?');
+  async function loadStats(){
+    statBusy = true; statErr = ''; renderDlg();
+    const Q = A.soatQ ? A.soatQ.load() : [];
+    try{
+      const r = await sb.from('lich_soat').select('id,week_start,school,created_at,model,ms_review,n_rows,cells').order('created_at', {ascending:false}).limit(300);
+      if(r.error) throw r.error;
+      const have = new Set(r.data.map(x=>x.id));
+      statData = r.data.concat(Q.filter(x=>!have.has(x.id)));
+    }catch(e){ statErr = errText(e); statData = statData || Q; }
+    statBusy = false; renderDlg();
+  }
+  function soatStats(recs){
+    const W = {}, C = {}, P = {}, meta = {truong:0, tuan:0}; let n = 0, e = 0, miss = 0;
+    SF.forEach(f=>C[f] = {n:0, e:0, miss:0, extra:0});
+    recs.forEach(R=>{
+      const w = W[R.week_start||'?'] = W[R.week_start||'?'] || {img:0, n:0, e:0, miss:0, add:0, del:0, ms:0, msn:0};
+      w.img++;
+      if(R.ms_review>0 && R.ms_review<3*3600e3){ w.ms += R.ms_review; w.msn++; }
+      (R.cells||[]).forEach(c=>{
+        if(c.st==='meta'){ if(c.e && c.f in meta) meta[c.f]++; return; }
+        if(c.st==='add'){ if(c.f==='d') w.add++; return; }
+        if(c.st!=='ok'){ if(c.f==='d') w.del++; return; }
+        const s = C[c.f]; if(!s) return;
+        s.n++; w.n++; n++;
+        if(c.e){ s.e++; w.e++; e++;
+          if(!c.w){ s.miss++; w.miss++; miss++; }
+          if(c.f!=='dc'){ const k = c.f+'\u0001'+(c.o||'')+'\u0001'+(c.v||''); P[k] = (P[k]||0)+1; } }
+        else if(c.w) s.extra++;
+      });
+    });
+    return {W, C, P, meta, n, e, miss, img:recs.length};
+  }
+  function statsHTML(recs){
+    const T = soatStats(recs), code = v => v ? `<code>${esc(v)}</code>` : '<i>(trống)</i>';
+    const weeks = Object.entries(T.W).sort((a,b)=>b[0].localeCompare(a[0]));
+    const cols = SF.filter(f=>T.C[f].n).sort((a,b)=>T.C[b].e/T.C[b].n - T.C[a].e/T.C[a].n);
+    const pairs = Object.entries(T.P).sort((a,b)=>b[1]-a[1]).slice(0,15);
+    return `<div class="stwrap">
+      <div class="cinfo"><b>${T.img}</b> ảnh · <b>${T.n.toLocaleString('vi-VN')}</b> ô · phải sửa <b>${T.e}</b> (${pct(T.e,T.n)}) · trong đó <b>${T.miss}</b> ô trang <u>không</u> tô vàng (lỗi lọt).</div>
+      <div class="cinfo">Sửa tên trường: <b>${T.meta.truong}</b>/${T.img} ảnh · sửa ngày đầu tuần: <b>${T.meta.tuan}</b>/${T.img} ảnh.</div>
+      <h4>Theo tuần</h4>
+      <table class="st-t"><tr><th>Tuần</th><th class="n">Ảnh</th><th class="n">Ô</th><th class="n">Phải sửa</th><th class="n">Lọt</th><th class="n">Dòng thêm / bỏ</th><th class="n">Soát TB</th></tr>
+      ${weeks.map(([k,w])=>`<tr><td>${esc(vnD(k))}</td><td class="n">${w.img}</td><td class="n">${w.n}</td><td class="n">${w.e} (${pct(w.e,w.n)})</td><td class="n${w.miss?' hi':''}">${w.miss}</td><td class="n">${w.add} / ${w.del}</td><td class="n">${w.msn ? (w.ms/w.msn/60000).toLocaleString('vi-VN',{maximumFractionDigits:1})+' ph/ảnh' : '—'}</td></tr>`).join('')}</table>
+      <h4>Theo cột</h4>
+      <table class="st-t"><tr><th>Cột</th><th class="n">Ô</th><th class="n">Phải sửa</th><th class="n" title="Phải sửa nhưng trang không tô vàng">Lọt</th><th class="n" title="Tô vàng nhưng trang đã đúng">Tô vàng thừa</th></tr>
+      ${cols.map(f=>{ const s = T.C[f]; return `<tr><td>${SFN[f]}</td><td class="n">${s.n}</td><td class="n">${s.e} (${pct(s.e,s.n)})</td><td class="n${s.miss?' hi':''}">${s.miss}</td><td class="n">${s.extra}</td></tr>`; }).join('')}</table>
+      <h4>Lỗi hay gặp</h4>
+      ${pairs.length ? `<table class="st-t"><tr><th>Cột</th><th>Trang đề xuất</th><th>Bạn sửa thành</th><th class="n">Lần</th></tr>
+      ${pairs.map(([k,c])=>{ const [f,o,v] = k.split('\u0001'); return `<tr><td>${SFN[f]||esc(f)}</td><td>${code(o)}</td><td>${code(v)}</td><td class="n">${c}</td></tr>`; }).join('')}</table>` : '<div class="cinfo">Chưa có ô nào phải sửa.</div>'}
+      <div class="cinfo">"Lọt" = ô bạn phải sửa mà trang không tô vàng — nên về 0. Dòng bỏ = dòng OCR đọc ra mà bạn xoá / bỏ tick.</div>
+    </div>`;
+  }
+  function renderStats(){
+    dlg.classList.add('wide');
+    let body;
+    if(!statData) body = '<div class="cinfo">Đang tải…</div>';
+    else if(!statData.length) body = '<div class="cinfo">Chưa có dữ liệu. Từ giờ mỗi lần bạn nhập ảnh, soát rồi bấm Lưu, trang ghi lại ô nào đọc đúng / phải sửa.</div>';
+    else body = statsHTML(statData);
+    dlg.innerHTML = `<h3>Thống kê OCR — ô phải sửa lúc soát</h3>${statErr ? `<div class="cmsg">${esc(statErr)}</div>` : ''}${body}
+      <div class="crow"><button class="btn sm" id="cBack">← Quay lại</button><span class="sp"></span>
+        <button class="btn sm" id="cReload" ${statBusy?'disabled':''}>${statBusy?'Đang tải…':'Tải lại'}</button><button class="btn sm" id="cClose">Đóng</button></div>`;
+    dlg.querySelector('#cBack').onclick = ()=>{ view = 'main'; dlg.classList.remove('wide'); renderDlg(); };
+    dlg.querySelector('#cReload').onclick = loadStats;
+    dlg.querySelector('#cClose').onclick = close;
+  }
   bg.addEventListener('click', e=>{ if(e.target===bg) close(); });
   function renderDlg(){
     if(!bg.classList.contains('on')) return;
@@ -1916,11 +2062,12 @@ ${wk}
       setTimeout(()=>{ const e = dlg.querySelector('#cEmail'); if(e && !e.value) e.focus(); }, 0);
       return;
     }
+    if(view==='stats'){ renderStats(); return; }
     const S = st.load(), d = dirty(), nf = fileEntries().length;
     dlg.innerHTML = `<h3>Đồng bộ lịch qua cloud</h3>
       <div class="cinfo">Tài khoản: <b>${esc(user.email||'')}</b></div>
       <div class="cinfo">Đồng bộ gần nhất: <b>${esc(ago(S.user===user.id && S.lastSync))}</b>${busy?' · đang đồng bộ…':''}</div>
-      <div class="cinfo">${d.n ? `<b>${d.n}</b> mục đang chờ đưa lên cloud.` : 'Mọi thay đổi đã ở trên cloud.'}</div>
+      <div class="cinfo">${d.n ? `<b>${d.n}</b> mục đang chờ đưa lên cloud${d.q ? ` (${d.q} kết quả soát ảnh)` : ''}.` : 'Mọi thay đổi đã ở trên cloud.'}</div>
       ${nf ? `<div class="cinfo"><b>${nf}</b> lịch trường/tuần đang thấy trên trang lấy từ file <code>lich_data.js</code>, chưa có trên cloud.</div>` : ''}
       <div class="cmsg">${esc(lastErr)}</div>
       <div class="crow">
@@ -1928,6 +2075,7 @@ ${wk}
         ${nf ? `<button class="btn" id="cUp">Đưa ${nf} lịch từ file lên cloud</button>` : ''}
       </div>
       <div class="crow">
+        <button class="btn sm" id="cStat" title="Ô OCR phải sửa lúc soát, theo tuần / cột">📊 Thống kê OCR</button>
         <button class="btn sm" id="cFile" title="Bản sao để dự phòng">Ghi ra lich_data.js</button>
         <span class="sp"></span>
         <button class="btn sm" id="cOut">Đăng xuất</button>
@@ -1936,6 +2084,7 @@ ${wk}
     dlg.querySelector('#cSync').onclick = ()=>sync();
     const up = dlg.querySelector('#cUp'); if(up) up.onclick = ()=>{ const n = materialize(); toast(`Đang đưa ${n} lịch trường/tuần lên cloud…`); };
     dlg.querySelector('#cFile').onclick = ()=>A.writeFile && A.writeFile();
+    dlg.querySelector('#cStat').onclick = ()=>{ view = 'stats'; statData = null; loadStats(); };
     dlg.querySelector('#cClose').onclick = close;
     dlg.querySelector('#cOut').onclick = async ()=>{
       const n = dirty().n;
@@ -1951,7 +2100,7 @@ ${wk}
   function open(){ bg.classList.add('on'); renderDlg(); }
   btn.onclick = open;
 
-  window.LichSync = { get on(){ return !!user; }, get connecting(){ return connecting; }, open, sync, materialize, dirty, get error(){ return lastErr; } };
+  window.LichSync = { soatStats, get on(){ return !!user; }, get connecting(){ return connecting; }, open, sync, materialize, dirty, get error(){ return lastErr; } };
 
   // tự đồng bộ: khi quay lại tab (≥60 s từ lần trước), khi có mạng lại, và mỗi phút nếu còn mục chờ / đang lỗi
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && user && Date.now()-lastPull > 60000) sync(); });
