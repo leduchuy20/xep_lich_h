@@ -189,6 +189,19 @@
   .pending[hidden]{display:none}
   .pending b{color:#78350f}
   .pending .sp{flex:1}
+  .cloudbtn.ok{color:var(--green)} .cloudbtn.warn{color:var(--amber)} .cloudbtn.err{color:var(--red)}
+  .cbg{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:70;display:none;align-items:flex-start;justify-content:center;padding:60px 16px;overflow:auto}
+  .cbg.on{display:flex}
+  .cdlg{background:var(--card);border-radius:14px;max-width:440px;width:100%;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+  .cdlg h3{margin:0 0 6px;font-size:17px}
+  .cdlg label{display:block;margin:10px 0 0;font-size:13px;font-weight:600}
+  .cdlg input{display:block;width:100%;margin-top:4px;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+  .cdlg .crow{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+  .cdlg .crow .sp{flex:1}
+  .cdlg .cmsg{min-height:18px;margin-top:8px;font-size:13px;color:var(--red)}
+  .cdlg .cmsg.ok{color:var(--green)}
+  .cdlg .cinfo{font-size:13px;color:var(--muted);margin:4px 0}
+  .cdlg .cinfo b{color:var(--ink)}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:80;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:90vw}
 
   .imp{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:60;display:none;overflow:auto;padding:24px 16px}
@@ -285,11 +298,12 @@
       <button data-tab="school">Toàn trường</button>
     </div>
     <button class="btn primary" id="openImp">＋ Nhập lịch từ ảnh</button>
+    <button class="btn cloudbtn" id="cloudBtn" title="Đồng bộ lịch qua cloud (Supabase)">☁ Đăng nhập</button>
   </header>
   <div id="pending" class="pending" hidden></div>
 
   <main id="app"></main>
-  <footer>Dữ liệu lấy từ <code>lich_data.js</code> · Có mặt trước giờ dạy tối thiểu 15 phút theo quy định.</footer>
+  <footer>Dữ liệu lấy từ <span id="dataSrc"><code>lich_data.js</code></span> · Có mặt trước giờ dạy tối thiểu 15 phút theo quy định.</footer>
 </div>
 
 <div class="mbg" id="mbg"><div class="modal" id="modal"></div></div>
@@ -1408,7 +1422,7 @@
     items.forEach(i=>i.saved=true);
     closeImp(true);
     A.refresh(first && first.start);
-    toast(`Đã thêm ${ready.reduce((a,i)=>a+i.rows.filter(r=>r.keep).length,0)} tiết vào lịch. Nhớ bấm "Ghi ra lich_data.js" để lưu hẳn vào file.`);
+    toast(`Đã thêm ${ready.reduce((a,i)=>a+i.rows.filter(r=>r.keep).length,0)} tiết vào lịch.` + (window.LichSync && window.LichSync.on ? ' Đang đưa lên cloud…' : ' Nhớ bấm "Ghi ra lich_data.js" để lưu hẳn vào file.'));
   };
 
   /* ---------- 6. Ghi ra file + thanh nhắc ---------- */
@@ -1487,21 +1501,26 @@ ${wk}
   const pend=document.getElementById('pending');
   function paintPending(){
     const ov=A.loadOverlay(); const n=(ov.weeks||[]).reduce((a,w)=>a+Object.keys(w.schools||{}).length,0);
+    // đã đăng nhập cloud: lịch tự đồng bộ, trạng thái hiện ở nút ☁ trên header
+    if(window.LichSync && (window.LichSync.on || window.LichSync.connecting)){ pend.hidden=true; return; }
     if(!n && !window.__noDataFile){ pend.hidden=true; return; }
     pend.hidden=false;
     const loadBtn=`<button class="btn sm" id="pLoad">Nạp file lịch…</button>`;
-    pend.innerHTML = (window.__noDataFile && !n) ? `<span>${ONWEB?'Chưa có lịch trong trình duyệt này.':'Không thấy file <b>lich_data.js</b> cạnh trang này.'} Nhập lịch từ ảnh, hoặc nạp file <b>lich_data.js</b> đã lưu.</span><span class="sp"></span>${loadBtn}`
+    const cloudBtn=`<button class="btn sm primary" id="pCloud">Đăng nhập cloud</button>`;
+    pend.innerHTML = (window.__noDataFile && !n) ? `<span>${ONWEB?'Chưa có lịch trong trình duyệt này.':'Không thấy file <b>lich_data.js</b> cạnh trang này.'} Đăng nhập cloud để tải lịch đã lưu, nhập lịch từ ảnh, hoặc nạp file <b>lich_data.js</b>.</span><span class="sp"></span>${cloudBtn}${loadBtn}`
       : (ONWEB && window.__noDataFile)
-      ? `<span>Có <b>${n}</b> lịch trường/tuần <b>lưu trong trình duyệt này</b> (máy khác không thấy). Thỉnh thoảng ghi ra file để giữ bản sao.</span><span class="sp"></span>
-         <button class="btn sm primary" id="pWrite">Ghi ra lich_data.js</button>${loadBtn}`
+      ? `<span>Có <b>${n}</b> lịch trường/tuần <b>lưu trong trình duyệt này</b> (máy khác không thấy). Đăng nhập cloud để đồng bộ, hoặc thỉnh thoảng ghi ra file.</span><span class="sp"></span>
+         ${cloudBtn}<button class="btn sm" id="pWrite">Ghi ra lich_data.js</button>${loadBtn}`
       : `<span>Có <b>${n}</b> lịch trường/tuần mới đang <b>chỉ lưu trong trình duyệt này</b>. Ghi ra file để không bị mất khi xoá dữ liệu trình duyệt.</span><span class="sp"></span>
          <button class="btn sm primary" id="pWrite">Ghi ra lich_data.js</button><button class="btn sm" id="pDrop">Bỏ bản tạm</button>`;
     const ld=document.getElementById('pLoad'); if(ld) ld.onclick=pickDataFile;
+    const pc=document.getElementById('pCloud'); if(pc) pc.onclick=()=>window.LichSync && window.LichSync.open();
     const w=document.getElementById('pWrite'); if(w) w.onclick=writeFile;
     const d=document.getElementById('pDrop'); if(d) d.onclick=()=>{ if(confirm('Xoá các lịch đã nhập từ ảnh mà chưa ghi ra file?\n(Chỉ làm khi bạn đã chép lich_data.js mới vào thư mục.)')){ A.clearOverlay(); location.reload(); } };
   }
   document.addEventListener('lich:render', paintPending);
   paintPending();
+  A.paintPending=paintPending; A.writeFile=writeFile; A.toast=toast;
   /* ---------- 7. Chạy cả thư mục: benchmark + dữ liệu train ---------- */
   const bat=document.getElementById('bat'), batOut=document.getElementById('batOut'), batBtn=document.getElementById('batStart');
   const BF=['d','tiet','t0','t1','mon','pm','lop','gv','tg'];
@@ -1660,5 +1679,296 @@ ${wk}
 })();
 </script>
 
+<div class="cbg" id="cloudBg"><div class="cdlg" id="cloudDlg"></div></div>
+<script>
+/* =====================================================================
+   ĐỒNG BỘ CLOUD (Supabase, project riêng "xep-lich") — giai đoạn 1
+   - Bản trong trình duyệt (lich_overlay_v1) là bộ nhớ đệm; mỗi mục tuần|trường = 1 dòng bảng lich_tuan,
+     mỗi trường = 1 dòng lich_truong. RLS: chỉ chủ tài khoản đọc/ghi được.
+   - lich_sync_v1 giữ "dấu" (hash) của từng mục lúc đồng bộ gần nhất → mục nào khác dấu = chờ đưa lên.
+   - Kéo về: mục chưa sửa trên máy này thì lấy bản cloud; mục đã sửa trên máy này (chưa đưa lên) thì giữ bản máy này.
+   - Mất mạng: vẫn lưu trong trình duyệt, tự đưa lên khi có mạng lại.
+   ===================================================================== */
+(function(){
+  const A = window.LichApp; if(!A) return;
+  const CLOUD = {
+    url: 'https://hglyynenhefikddsxgsl.supabase.co',
+    key: 'sb_publishable_98myU2eWnJqAFNmixOAanA_R4_IxZNQ',   // khoá công khai (publishable) — an toàn nhờ RLS
+    lib: 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js'
+  };
+  const SK = 'lich_sync_v1', AUTHK = 'sb-hglyynenhefikddsxgsl-auth-token';
+  const {esc, iso, addDays, parseD} = A.h;
+  const btn = document.getElementById('cloudBtn'), bg = document.getElementById('cloudBg'), dlg = document.getElementById('cloudDlg');
+  const toast = t => A.toast ? A.toast(t) : alert(t);
+  let sb = null, user = null, busy = false, again = false, lastErr = '', libErr = '', pushT = null, lastPull = 0, connecting = false;
+
+  const st = {
+    load(){ try{ return JSON.parse(localStorage.getItem(SK)||'null') || {}; }catch(e){ return {}; } },
+    save(o){ try{ localStorage.setItem(SK, JSON.stringify(o)); }catch(e){} }
+  };
+  const hasToken = () => { try{ return !!localStorage.getItem(AUTHK); }catch(e){ return false; } };
+  const fromAuthLink = () => /access_token=|error_description=/.test(location.hash) || /[?&]code=/.test(location.search);
+
+  // JSON chuẩn (khoá sắp xếp) để so sánh được với jsonb của Postgres
+  const canon = v => Array.isArray(v) ? '['+v.map(canon).join(',')+']'
+    : (v && typeof v==='object') ? '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}'
+    : JSON.stringify(v===undefined ? null : v);
+  const hash = s => { let h=0x811c9dc5; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,0x01000193); } return (h>>>0).toString(16)+'.'+s.length; };
+  const strip = x => { const {s, ...r} = A.clean(x); return r; };
+  const normEntry = v => ({ sessions:((v&&v.sessions)||[]).map(strip), notes:((v&&v.notes)||[]).map(n=>{ const {s, ...r} = n; return r; }) });
+  const hEntry = v => hash(canon(normEntry(v)));
+  const normSchool = S => ({ name:S.name||'', full:S.full||'', addr:S.addr||'', color:S.color||'#64748b' });
+  const hSchool = S => hash(canon(normSchool(S||{})));
+  const byStart = (a,b) => a.start<b.start ? -1 : a.start>b.start ? 1 : 0;
+  function localMap(ov){ const m={}; (ov.weeks||[]).forEach(w=>Object.entries(w.schools||{}).forEach(([sid,v])=>{ m[w.start+'|'+sid]=v; })); return m; }
+  function setEntry(ov, start, sid, v){
+    let w = ov.weeks.find(x=>x.start===start);
+    if(!w){ w={start, end:iso(addDays(parseD(start),6)), schools:{}}; ov.weeks.push(w); }
+    w.schools = w.schools||{}; w.schools[sid] = normEntry(v);
+  }
+  function dirty(ov, S){
+    ov = ov || A.loadOverlay(); S = S || st.load();
+    const sameUser = user && S.user===user.id, sy = sameUser ? (S.synced||{}) : {}, ss = sameUser ? (S.schools||{}) : {};
+    const wk = Object.entries(localMap(ov)).filter(([k,v])=>sy[k]!==hEntry(v)).map(([k])=>k);
+    const sc = Object.entries(ov.schools||{}).filter(([id,v])=>ss[id]!==hSchool(v)).map(([id])=>id);
+    return {wk, sc, n: wk.length + sc.length};
+  }
+  // lịch tuần/trường đang hiển thị nhưng chưa có trong bản trình duyệt (đến từ lich_data.js)
+  function fileEntries(){
+    const loc = localMap(A.loadOverlay()), out = [];
+    ((A.DATA && A.DATA.weeks) || []).forEach(w=>{
+      const by = {};
+      (w.sessions||[]).forEach(x=>(by[x.s]=by[x.s]||{sessions:[],notes:[]}).sessions.push(x));
+      (w.notes||[]).forEach(n=>(by[n.s]=by[n.s]||{sessions:[],notes:[]}).notes.push(n));
+      Object.entries(by).forEach(([sid,v])=>{ if(!loc[w.start+'|'+sid]) out.push([w.start, sid, v]); });
+    });
+    return out;
+  }
+  function materialize(){
+    const list = fileEntries(), ov = A.loadOverlay(); ov.schools = ov.schools||{}; ov.weeks = ov.weeks||[];
+    list.forEach(([s, sid, v])=>setEntry(ov, s, sid, v));
+    Object.entries((A.DATA && A.DATA.schools) || {}).forEach(([id,S])=>{ if(!ov.schools[id]) ov.schools[id] = normSchool(S); });
+    ov.weeks.sort(byStart);
+    A.saveOverlay(ov);   // → tự đưa lên cloud
+    return list.length;
+  }
+
+  function errText(e){
+    const m = (e && (e.message || e.error_description || e.msg)) || String(e);
+    if(/failed to fetch|networkerror|load failed|network request failed/i.test(m)) return 'Mất mạng hoặc không tới được Supabase — lịch vẫn lưu trong trình duyệt, sẽ đưa lên khi có mạng.';
+    if(/invalid login credentials/i.test(m)) return 'Sai email hoặc mật khẩu.';
+    if(/email not confirmed/i.test(m)) return 'Email chưa xác nhận — mở thư Supabase gửi và bấm link xác nhận, rồi đăng nhập lại.';
+    if(/signups? not allowed|signup.*disabled/i.test(m)) return 'Đăng ký tài khoản mới đã bị tắt.';
+    if(/already registered|already been registered/i.test(m)) return 'Email này đã có tài khoản — hãy đăng nhập.';
+    if(/jwt|refresh token|not authenticated|401/i.test(m)) return 'Phiên đăng nhập hết hạn — hãy đăng nhập lại.';
+    return m;
+  }
+  function loadLib(){
+    if(window.supabase && window.supabase.createClient) return Promise.resolve();
+    return new Promise((ok, no)=>{
+      const s = document.createElement('script'); s.src = CLOUD.lib;
+      s.onload = ok; s.onerror = ()=>{ s.remove(); no(new Error('Failed to fetch supabase-js')); };
+      document.head.appendChild(s);
+    });
+  }
+  async function client(){
+    if(sb) return sb;
+    await loadLib();
+    sb = window.supabase.createClient(CLOUD.url, CLOUD.key, { auth:{ persistSession:true, autoRefreshToken:true, detectSessionInUrl:true, storageKey:AUTHK } });
+    sb.auth.onAuthStateChange((ev, ses)=>{
+      const u = (ses && ses.user) || null, changed = (u && u.id) !== (user && user.id);
+      user = u; connecting = false;
+      if(changed){ A.paintPending && A.paintPending(); if(u) setTimeout(()=>sync({first:true}), 0); }
+      paint();
+    });
+    return sb;
+  }
+
+  async function sync(opt={}){
+    if(!user || !sb) return null;
+    if(busy){ again = true; return null; }
+    busy = true; lastErr = ''; paint();
+    let res = null;
+    try{
+      const S = st.load();
+      // lần đầu tài khoản này đồng bộ trên trình duyệt này: mục nào cloud đã có thì lấy bản cloud (bản trong trình duyệt có thể cũ)
+      const fresh = S.user !== user.id;
+      if(fresh){ S.user = user.id; S.synced = {}; S.schools = {}; S.askedUpload = false; }
+      S.synced = S.synced||{}; S.schools = S.schools||{};
+      // 1) kéo về
+      const [rt, rs] = await Promise.all([
+        sb.from('lich_tuan').select('week_start,school,sessions,notes,updated_at'),
+        sb.from('lich_truong').select('id,info,updated_at')
+      ]);
+      if(rt.error) throw rt.error; if(rs.error) throw rs.error;
+      const ov = A.loadOverlay(); ov.schools = ov.schools||{}; ov.weeks = ov.weeks||[];
+      const loc = localMap(ov); let got = 0, conflict = 0, replaced = 0;
+      rt.data.forEach(r=>{
+        const k = r.week_start+'|'+r.school, R = hEntry(r), L = loc[k] ? hEntry(loc[k]) : undefined, Sy = S.synced[k];
+        if(L === R){ S.synced[k] = R; return; }
+        if(L === undefined || L === Sy || fresh){ if(fresh && L !== undefined) replaced++; setEntry(ov, r.week_start, r.school, r); S.synced[k] = R; got++; return; }
+        if(Sy !== undefined && R !== Sy) conflict++;   // cả máy này và nơi khác cùng sửa → giữ bản máy này
+      });
+      rs.data.forEach(r=>{
+        const R = hSchool(r.info), L = ov.schools[r.id] ? hSchool(ov.schools[r.id]) : undefined, Sy = S.schools[r.id];
+        if(L === R){ S.schools[r.id] = R; return; }
+        if(L === undefined || L === Sy || fresh){ ov.schools[r.id] = normSchool(r.info); S.schools[r.id] = R; got++; }
+      });
+      if(got){ ov.weeks.sort(byStart); origSave(ov); }
+      // 2) đẩy lên những mục khác dấu
+      const d = dirty(ov, S), L2 = localMap(ov);
+      if(d.sc.length){
+        const r = await sb.from('lich_truong').upsert(d.sc.map(id=>({user_id:user.id, id, info:normSchool(ov.schools[id])})), {onConflict:'user_id,id'});
+        if(r.error) throw r.error;
+        d.sc.forEach(id=>{ S.schools[id] = hSchool(ov.schools[id]); });
+      }
+      if(d.wk.length){
+        const rows = d.wk.map(k=>{ const i = k.indexOf('|'), e = normEntry(L2[k]); return {user_id:user.id, week_start:k.slice(0,i), school:k.slice(i+1), sessions:e.sessions, notes:e.notes}; });
+        const r = await sb.from('lich_tuan').upsert(rows, {onConflict:'user_id,week_start,school'});
+        if(r.error) throw r.error;
+        d.wk.forEach(k=>{ S.synced[k] = hEntry(L2[k]); });
+      }
+      S.lastSync = new Date().toISOString(); lastPull = Date.now();
+      const firstEmpty = opt.first && !rt.data.length && !rs.data.length && !S.askedUpload;
+      if(firstEmpty) S.askedUpload = true;
+      st.save(S);
+      if(got) A.refresh();
+      if(conflict) toast(`${conflict} lịch tuần bị sửa ở cả máy này và nơi khác — đã giữ bản của máy này.`);
+      else if(replaced) toast(`${replaced} lịch tuần trong trình duyệt này khác bản trên cloud — đã lấy bản cloud.`);
+      res = {got, sent:d.n, conflict, remote:rt.data.length};
+      if(firstEmpty){
+        const n = fileEntries().length;
+        if(n && confirm(`Cloud chưa có lịch nào.\nĐưa ${n} lịch trường/tuần đang có trên trang này lên cloud?`)) setTimeout(materialize, 0);
+      }
+    }catch(e){ lastErr = errText(e); }
+    finally{
+      busy = false; paint();
+      if(again){ again = false; schedulePush(); }
+    }
+    return res;
+  }
+  function schedulePush(){ paint(); if(!user) return; clearTimeout(pushT); pushT = setTimeout(()=>sync(), 800); }
+
+  // mọi lần ghi bản trong trình duyệt (Lưu sau khi soát, Nạp file lịch…) → đưa lên cloud
+  const origSave = A.saveOverlay;
+  A.saveOverlay = o => { const r = origSave(o); schedulePush(); return r; };
+
+  function ago(t){ if(!t) return 'chưa lần nào'; const s = Math.round((Date.now()-new Date(t))/1000);
+    return s<60 ? 'vừa xong' : s<3600 ? Math.round(s/60)+' phút trước' : new Date(t).toLocaleString('vi-VN'); }
+  function paint(){
+    let t, cls = '';
+    if(user){
+      const d = dirty();
+      if(busy){ t = '☁ Đang đồng bộ…'; }
+      else if(lastErr){ t = '☁ Chưa đồng bộ' + (d.n ? ` · ${d.n} chờ` : ''); cls = 'err'; }
+      else if(d.n){ t = `☁ ${d.n} chờ đưa lên`; cls = 'warn'; }
+      else { t = '☁ Đã đồng bộ'; cls = 'ok'; }
+    } else if(connecting){ t = '☁ Đang kết nối…'; }
+    else if(libErr){ t = '☁ Mất mạng'; cls = 'err'; }
+    else t = '☁ Đăng nhập';
+    btn.textContent = t; btn.className = 'btn cloudbtn ' + cls; btn.title = lastErr || libErr || 'Đồng bộ lịch qua cloud (Supabase)';
+    const src = document.getElementById('dataSrc');
+    if(src) src.innerHTML = user ? 'cloud (Supabase) + bản lưu trong trình duyệt' : (window.__noDataFile ? 'bản lưu trong trình duyệt' : '<code>lich_data.js</code>');
+    renderDlg();
+  }
+
+  function close(){ bg.classList.remove('on'); }
+  bg.addEventListener('click', e=>{ if(e.target===bg) close(); });
+  function renderDlg(){
+    if(!bg.classList.contains('on')) return;
+    if(!user){
+      if(dlg.querySelector('#cForm')) return;   // đang gõ → không vẽ lại
+      dlg.innerHTML = `<h3>Đồng bộ lịch qua cloud</h3>
+        <div class="cinfo">Đăng nhập để lịch tự lưu lên cloud (Supabase riêng của bạn) và mở được trên máy khác, điện thoại. Không đăng nhập thì trang vẫn chạy như cũ.</div>
+        <form id="cForm">
+          <label>Email<input type="email" id="cEmail" autocomplete="username" required></label>
+          <label>Mật khẩu<input type="password" id="cPass" autocomplete="current-password" required minlength="6"></label>
+          <div class="cmsg" id="cMsg">${esc(libErr)}</div>
+          <div class="crow"><button type="button" class="btn sm" id="cSignup" title="Chỉ dùng lần đầu; sau đó tắt đăng ký mới trong Supabase">Tạo tài khoản</button><span class="sp"></span>
+            <button type="button" class="btn" id="cClose">Đóng</button><button type="submit" class="btn primary" id="cLogin">Đăng nhập</button></div>
+        </form>`;
+      const f = dlg.querySelector('#cForm'), msg = dlg.querySelector('#cMsg');
+      const run = async (signup)=>{
+        const email = f.cEmail.value.trim(), password = f.cPass.value;
+        if(!f.reportValidity()) return;
+        msg.className = 'cmsg'; msg.textContent = 'Đang kết nối…';
+        dlg.querySelectorAll('button').forEach(b=>b.disabled = true);
+        try{
+          const c = await client(); libErr = '';
+          if(signup){
+            const base = location.href.split('#')[0].split('?')[0];
+            const r = await c.auth.signUp({email, password, options:{emailRedirectTo: /^https?:/.test(base) ? base : undefined}});
+            if(r.error) throw r.error;
+            f.cPass.value = '';
+            if(!r.data.session){ msg.className = 'cmsg ok'; msg.textContent = 'Đã tạo tài khoản. Mở email xác nhận Supabase gửi tới, bấm link, rồi quay lại đây đăng nhập.'; }
+          } else {
+            const r = await c.auth.signInWithPassword({email, password});
+            if(r.error) throw r.error;
+            f.cPass.value = '';
+            close(); toast('Đã đăng nhập — đang đồng bộ lịch…');
+          }
+        }catch(e){ msg.className = 'cmsg'; msg.textContent = errText(e); }
+        finally{ dlg.querySelectorAll('button').forEach(b=>b.disabled = false); }
+      };
+      f.onsubmit = e=>{ e.preventDefault(); run(false); };
+      dlg.querySelector('#cSignup').onclick = ()=>run(true);
+      dlg.querySelector('#cClose').onclick = close;
+      setTimeout(()=>{ const e = dlg.querySelector('#cEmail'); if(e && !e.value) e.focus(); }, 0);
+      return;
+    }
+    const S = st.load(), d = dirty(), nf = fileEntries().length;
+    dlg.innerHTML = `<h3>Đồng bộ lịch qua cloud</h3>
+      <div class="cinfo">Tài khoản: <b>${esc(user.email||'')}</b></div>
+      <div class="cinfo">Đồng bộ gần nhất: <b>${esc(ago(S.user===user.id && S.lastSync))}</b>${busy?' · đang đồng bộ…':''}</div>
+      <div class="cinfo">${d.n ? `<b>${d.n}</b> mục đang chờ đưa lên cloud.` : 'Mọi thay đổi đã ở trên cloud.'}</div>
+      ${nf ? `<div class="cinfo"><b>${nf}</b> lịch trường/tuần đang thấy trên trang lấy từ file <code>lich_data.js</code>, chưa có trên cloud.</div>` : ''}
+      <div class="cmsg">${esc(lastErr)}</div>
+      <div class="crow">
+        <button class="btn primary" id="cSync" ${busy?'disabled':''}>Đồng bộ ngay</button>
+        ${nf ? `<button class="btn" id="cUp">Đưa ${nf} lịch từ file lên cloud</button>` : ''}
+      </div>
+      <div class="crow">
+        <button class="btn sm" id="cFile" title="Bản sao để dự phòng">Ghi ra lich_data.js</button>
+        <span class="sp"></span>
+        <button class="btn sm" id="cOut">Đăng xuất</button>
+        <button class="btn sm" id="cClose">Đóng</button>
+      </div>`;
+    dlg.querySelector('#cSync').onclick = ()=>sync();
+    const up = dlg.querySelector('#cUp'); if(up) up.onclick = ()=>{ const n = materialize(); toast(`Đang đưa ${n} lịch trường/tuần lên cloud…`); };
+    dlg.querySelector('#cFile').onclick = ()=>A.writeFile && A.writeFile();
+    dlg.querySelector('#cClose').onclick = close;
+    dlg.querySelector('#cOut').onclick = async ()=>{
+      const n = dirty().n;
+      if(n && !confirm(`Còn ${n} mục chưa đưa lên cloud — đăng xuất thì các mục này chỉ còn trong trình duyệt này. Vẫn đăng xuất?`)) return;
+      try{ await sb.auth.signOut({scope:'local'}); }catch(e){}
+      user = null;
+      if(confirm('Đã đăng xuất.\n\nXoá luôn lịch đang lưu trong trình duyệt này? (nên làm nếu đây là máy dùng chung; lịch vẫn còn trên cloud)')){
+        A.clearOverlay(); try{ localStorage.removeItem(SK); }catch(e){} location.reload(); return;
+      }
+      A.paintPending && A.paintPending(); paint();
+    };
+  }
+  function open(){ bg.classList.add('on'); renderDlg(); }
+  btn.onclick = open;
+
+  window.LichSync = { get on(){ return !!user; }, get connecting(){ return connecting; }, open, sync, materialize, dirty, get error(){ return lastErr; } };
+
+  // tự đồng bộ: khi quay lại tab (≥60 s từ lần trước), khi có mạng lại, và mỗi phút nếu còn mục chờ / đang lỗi
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && user && Date.now()-lastPull > 60000) sync(); });
+  window.addEventListener('online', ()=>{ if(user) sync(); else if(libErr && hasToken()) start(); });
+  setInterval(()=>{ if(user && !busy && navigator.onLine !== false && (lastErr || dirty().n)) sync(); }, 60000);
+
+  // chỉ tải thư viện khi đã từng đăng nhập (hoặc vừa bấm link xác nhận email) → người không dùng cloud không tốn mạng
+  function start(){
+    connecting = true; libErr = ''; paint(); A.paintPending && A.paintPending();
+    client().then(c=>c.auth.getSession()).then(r=>{
+      connecting = false;
+      if(!(r && r.data && r.data.session)){ A.paintPending && A.paintPending(); }
+      paint();
+    }).catch(e=>{ connecting = false; libErr = errText(e); paint(); A.paintPending && A.paintPending(); });
+  }
+  if(hasToken() || fromAuthLink()) start(); else paint();
+})();
+</script>
 </body>
 </html>
