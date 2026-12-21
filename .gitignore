@@ -1,0 +1,11 @@
+# Repo public (GitHub Pages): chỉ đưa lên những file dưới đây.
+# Mọi thứ khác (lich_data.js có tên người thật, dataset/, tests/fixtures/, notebook, ocr_models/, CLAUDE*.md…) ở lại trên máy.
+/*
+!/.gitignore
+!/.nojekyll
+!/index.html
+!/lich_day.html
+!/README.md
+!/models/
+/models/*
+!/models/lich3.traineddata.gz
