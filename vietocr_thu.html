@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thử VietOCR trong trình duyệt (B3)</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#dde1e6; --ink:#1d232b; --mut:#66707c; --ok:#1d7a3a; --bad:#b3261e; --acc:#2457c5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  .sub { color: var(--mut); margin: 0 0 14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  .card h2 { font-size:15px; margin:0 0 8px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, select, label.file { font:inherit; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.pri { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  label.file input { display:none; }
+  .bar { height:8px; background:#e8ebef; border-radius:4px; overflow:hidden; margin-top:8px; }
+  .bar > i { display:block; height:100%; width:0; background:var(--acc); transition: width .15s; }
+  #log { font:12px/1.4 ui-monospace, Menlo, Consolas, monospace; color:var(--mut); white-space:pre-wrap; max-height:160px; overflow:auto; margin-top:8px; }
+  .kpi { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
+  .kpi div { border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .kpi b { display:block; font-size:19px; }
+  .kpi span { color:var(--mut); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--mut); font-weight:600; position:sticky; top:0; background:#fff; }
+  td img { max-height:26px; max-width:220px; display:block; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); font-weight:600; }
+  .tbl { max-height:520px; overflow:auto; }
+  .note { color:var(--mut); font-size:13px; }
+  code { background:#eef1f4; padding:0 4px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Thử VietOCR trong trình duyệt</h1>
+  <p class="sub">Trang thử B3 — không đụng trang lịch chính. Model <code>vgg_transformer</code> (ONNX fp16) tải từ Hugging Face, chạy hoàn toàn trên máy này (ảnh không gửi đi đâu).</p>
+
+  <div class="card">
+    <h2>1. Nạp model</h2>
+    <div class="row">
+      <select id="mode" title="Cách chạy">
+        <option value="wasm32">CPU (WASM) · đổi fp16→fp32 lúc tải — khuyến nghị</option>
+        <option value="wasm16">CPU (WASM) · giữ fp16</option>
+        <option value="webgpu16">GPU (WebGPU) · fp16</option>
+        <option value="webgpu32">GPU (WebGPU) · đổi fp16→fp32</option>
+      </select>
+      <button class="pri" id="loadBtn">Nạp model</button>
+      <button id="clearBtn" title="Xoá bản model đã lưu trong trình duyệt">Xoá bộ nhớ đệm</button>
+    </div>
+    <div class="bar"><i id="bar"></i></div>
+    <div id="log"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Chạy thử</h2>
+    <div class="row">
+      <button id="synBtn" disabled>Đo tốc độ (ảnh mẫu tự vẽ)</button>
+      <label class="file" id="zipLbl"><input type="file" id="zipIn" accept=".zip">Gói test KD (b3_kd_test.zip)…</label>
+      <button id="kdBtn" disabled>Chạy 111 dòng KD</button>
+      <label class="file"><input type="file" id="imgIn" accept="image/*" multiple>Ảnh dòng của bạn…</label>
+      <button id="stopBtn" disabled>Dừng</button>
+    </div>
+    <p class="note">Gói test KD so kết quả trang với Python (onnxruntime, cùng model) trên 111 dòng chữ ảnh trường Kim Đồng: cột <b>tensor Python</b> dùng đúng ảnh đã thu nhỏ bằng LANCZOS như Python (phải khớp 111/111); cột <b>canvas</b> là cách trang thật sẽ làm (thu nhỏ bằng trình duyệt).</p>
+  </div>
+
+  <div class="card" id="sumCard" hidden>
+    <h2>Kết quả</h2>
+    <div class="kpi" id="kpi"></div>
+    <p class="note" id="env"></p>
+  </div>
+
+  <div class="card" id="tblCard" hidden>
+    <div class="tbl"><table id="tbl"></table></div>
+  </div>
+</main>
+
+<script>
+'use strict';
+// ───────── cấu hình ─────────
+const Q = new URLSearchParams(location.search);
+const CFG = {
+  ortVer: '1.31.1',
+  ortBase: Q.get('ort') || null,                       // mặc định jsdelivr (đặt bên dưới)
+  modelBase: Q.get('model') || 'https://huggingface.co/le-dhuy/xep-lich-ocr/resolve/main/vietocr/',
+  testBase: Q.get('test') || null,                     // thư mục có kd_test_vectors.json, kd_lanczos.*, lines/ (thay cho chọn zip)
+  cache: 'vietocr-onnx-v1',
+  H: 32, minW: 32, maxW: 512, round: 10, maxLen: 128, SOS: 1, EOS: 2,
+};
+CFG.ortBase = CFG.ortBase || `https://cdn.jsdelivr.net/npm/onnxruntime-web@${CFG.ortVer}/dist/`;
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+const log = (...a) => { logEl.textContent += a.join(' ') + '\n'; logEl.scrollTop = 1e9; console.log(...a); };
+const bar = f => { $('bar').style.width = (100 * Math.max(0, Math.min(1, f))).toFixed(1) + '%'; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const MB = n => (n / 1048576).toFixed(1) + ' MB';
+const mode = Q.get('mode') || 'wasm32';
+$('mode').value = mode;
+$('mode').onchange = () => { Q.set('mode', $('mode').value); location.search = Q.toString(); };   // đổi bản ort → nạp lại trang
+
+// ───────── fp16 → fp32 trong protobuf ONNX (viết tay, không cần thư viện) ─────────
+// Chỉ đi qua các trường có thể chứa fp16: Model.graph → Graph.{node, initializer, input, output, value_info}
+// → Node.attribute (Cast 'to', tensor t/tensors, subgraph g/graphs) → Tensor (data_type, raw_data, int32_data) → ValueInfo.type.tensor_type.elem_type.
+const FP16 = 10, FP32 = 1;
+let H2F = null;
+function h2fTable() {
+  if (H2F) return H2F;
+  H2F = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) {
+    const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+    H2F[h] = e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15);
+  }
+  return H2F;
+}
+function rdVar(b, p) { let x = 0, k = 1, c; do { c = b[p.i++]; x += (c & 127) * k; k *= 128; } while (c & 128); return x; }
+function encVar(n) { const a = []; while (n > 127) { a.push((n % 128) | 128); n = Math.floor(n / 128); } a.push(n); return a; }
+function fields(b, s, e) {
+  const out = [], p = { i: s };
+  while (p.i < e) {
+    const st = p.i, key = rdVar(b, p), f = Math.floor(key / 8), wt = key & 7; let v = null, vs = p.i, ve;
+    if (wt === 0) { v = rdVar(b, p); ve = p.i; }
+    else if (wt === 1) { p.i += 8; ve = p.i; }
+    else if (wt === 5) { p.i += 4; ve = p.i; }
+    else if (wt === 2) { const n = rdVar(b, p); vs = p.i; p.i += n; ve = p.i; }
+    else throw new Error('protobuf: wire type ' + wt);
+    out.push({ f, wt, st, vs, ve, v, end: p.i });
+  }
+  return out;
+}
+class Out { constructor() { this.parts = []; this.len = 0; }
+  raw(u) { this.parts.push(u); this.len += u.length; }
+  bytes(a) { this.raw(Uint8Array.from(a)); }
+  varField(f, n) { this.bytes([...encVar(f * 8), ...encVar(n)]); }
+  sub(f, o) { this.bytes([...encVar(f * 8 + 2), ...encVar(o.len)]); for (const u of o.parts) this.raw(u); this.len += 0; }
+  join() { const r = new Uint8Array(this.len); let o = 0; for (const u of this.parts) { r.set(u, o); o += u.length; } return r; } }
+const copy = (b, fl, o) => o.raw(b.subarray(fl.st, fl.end));
+const STAT = { tensors: 0, values: 0, casts: 0, types: 0 };
+function rwTensor(b, s, e) {
+  const F = fields(b, s, e), dt = F.find(x => x.f === 2 && x.wt === 0);
+  const o = new Out();
+  if (!dt || dt.v !== FP16) { o.raw(b.subarray(s, e)); return o; }
+  const T = h2fTable(); STAT.tensors++;
+  let ints = [];
+  for (const x of F) {
+    if (x.f === 2 && x.wt === 0) o.varField(2, FP32);
+    else if (x.f === 9 && x.wt === 2) {                               // raw_data: uint16 LE
+      const n = (x.ve - x.vs) >> 1, dst = new Float32Array(n);
+      const dv = new DataView(b.buffer, b.byteOffset + x.vs, x.ve - x.vs);
+      for (let i = 0; i < n; i++) dst[i] = T[dv.getUint16(2 * i, true)];
+      STAT.values += n;
+      const u = new Uint8Array(dst.buffer); o.bytes([...encVar(9 * 8 + 2), ...encVar(u.length)]); o.raw(u);
+    }
+    else if (x.f === 5) {                                              // int32_data (fp16 cất trong int32)
+      if (x.wt === 2) { const p = { i: x.vs }; while (p.i < x.ve) ints.push(rdVar(b, p)); } else ints.push(x.v);
+    }
+    else copy(b, x, o);
+  }
+  if (ints.length) {                                                   // → float_data (trường 4, packed)
+    const dst = Float32Array.from(ints, v => T[v & 0xffff]); STAT.values += dst.length;
+    const u = new Uint8Array(dst.buffer); o.bytes([...encVar(4 * 8 + 2), ...encVar(u.length)]); o.raw(u);
+  }
+  return o;
+}
+function rwTensorType(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 1 && x.wt === 0 && x.v === FP16) { o.varField(1, FP32); STAT.types++; } else copy(b, x, o); } return o; }
+function rwType(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 1 && x.wt === 2) o.sub(1, rwTensorType(b, x.vs, x.ve)); else copy(b, x, o); } return o; }
+function rwValueInfo(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 2 && x.wt === 2) o.sub(2, rwType(b, x.vs, x.ve)); else copy(b, x, o); } return o; }
+const td = new TextDecoder();
+function rwAttr(b, s, e) {
+  const F = fields(b, s, e), nm = F.find(x => x.f === 1 && x.wt === 2), name = nm ? td.decode(b.subarray(nm.vs, nm.ve)) : '';
+  const o = new Out();
+  for (const x of F) {
+    if (x.f === 3 && x.wt === 0 && name === 'to' && x.v === FP16) { o.varField(3, FP32); STAT.casts++; }
+    else if ((x.f === 5 || x.f === 10) && x.wt === 2) o.sub(x.f, rwTensor(b, x.vs, x.ve));
+    else if ((x.f === 6 || x.f === 11) && x.wt === 2) o.sub(x.f, rwGraph(b, x.vs, x.ve));
+    else copy(b, x, o);
+  }
+  return o;
+}
+function rwNode(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 5 && x.wt === 2) o.sub(5, rwAttr(b, x.vs, x.ve)); else copy(b, x, o); } return o; }
+function rwGraph(b, s, e) {
+  const o = new Out();
+  for (const x of fields(b, s, e)) {
+    if (x.wt !== 2) { copy(b, x, o); continue; }
+    if (x.f === 1) o.sub(1, rwNode(b, x.vs, x.ve));
+    else if (x.f === 5) o.sub(5, rwTensor(b, x.vs, x.ve));
+    else if (x.f === 11 || x.f === 12 || x.f === 13) o.sub(x.f, rwValueInfo(b, x.vs, x.ve));
+    else copy(b, x, o);
+  }
+  return o;
+}
+function fp16to32(model) {
+  const o = new Out();
+  for (const x of fields(model, 0, model.length)) { if (x.f === 7 && x.wt === 2) o.sub(7, rwGraph(model, x.vs, x.ve)); else copy(model, x, o); }
+  return o.join();
+}
+window.fp16to32 = fp16to32;
+
+// ───────── tải file (có bộ nhớ đệm Cache Storage + tiến độ) ─────────
+async function fetchBytes(url, onProg) {
+  let cache = null; try { cache = await caches.open(CFG.cache); } catch (e) { /* file:// hoặc trình duyệt chặn */ }
+  let res = cache && await cache.match(url), from = 'đệm';
+  if (!res) {
+    from = 'mạng';
+    const r = await fetch(url, { mode: 'cors' });
+    if (!r.ok) throw new Error(`${url} → HTTP ${r.status}`);
+    const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), chunks = []; let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onProg && onProg(got, total); }
+    const blob = new Blob(chunks);
+    if (cache) try { await cache.put(url, new Response(blob, { headers: { 'content-type': 'application/octet-stream' } })); } catch (e) { log('⚠ không lưu được bộ nhớ đệm:', e.message); }
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), from };
+  }
+  return { bytes: new Uint8Array(await res.arrayBuffer()), from };
+}
+$('clearBtn').onclick = async () => { try { await caches.delete(CFG.cache); log('Đã xoá bộ nhớ đệm model.'); } catch (e) { log('Lỗi:', e.message); } };
+
+// ───────── nạp onnxruntime-web + model ─────────
+const S = { ort: null, se: null, sd: null, vocab: null, ep: null, conv: false, stop: false, timing: {} };
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('không tải được ' + src)); document.head.appendChild(s); }); }
+async function loadAll() {
+  $('loadBtn').disabled = true; const t0 = performance.now();
+  try {
+    S.ep = mode.startsWith('webgpu') ? 'webgpu' : 'wasm'; S.conv = mode.endsWith('32');
+    if (S.ep === 'webgpu' && !navigator.gpu) throw new Error('Trình duyệt này không có WebGPU — chọn CPU (WASM).');
+    const lib = S.ep === 'webgpu' ? 'ort.webgpu.min.js' : 'ort.wasm.min.js';
+    log(`onnxruntime-web ${CFG.ortVer} (${lib})…`);
+    await loadScript(CFG.ortBase + lib); const ort = S.ort = window.ort;
+    ort.env.wasm.wasmPaths = CFG.ortBase;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    log(`luồng WASM: ${ort.env.wasm.numThreads}${self.crossOriginIsolated ? '' : ' (trang không cross-origin isolated → 1 luồng)'}`);
+    const vb = await fetchBytes(CFG.modelBase + 'vocab.json'); S.vocab = JSON.parse(td.decode(vb.bytes));
+    const parts = {}, sizes = { encoder: 57.2e6, decoder: 20.7e6 }; let done = 0;
+    for (const p of ['encoder', 'decoder']) {
+      const t1 = performance.now();
+      const r = await fetchBytes(CFG.modelBase + p + '.onnx', (g, t) => bar((done + g) / (sizes.encoder + sizes.decoder)));
+      done += r.bytes.length; bar(done / (sizes.encoder + sizes.decoder));
+      log(`${p}.onnx ${MB(r.bytes.length)} từ ${r.from} · ${((performance.now() - t1) / 1000).toFixed(1)} s`);
+      parts[p] = r.bytes;
+    }
+    S.timing.download = performance.now() - t0;
+    if (S.conv) {
+      const t1 = performance.now();
+      for (const p of ['encoder', 'decoder']) parts[p] = fp16to32(parts[p]);
+      S.timing.convert = performance.now() - t1;
+      log(`đổi fp16→fp32: ${STAT.tensors} tensor, ${(STAT.values / 1e6).toFixed(1)} triệu số, ${STAT.casts} Cast, ${STAT.types} kiểu · ${(S.timing.convert / 1000).toFixed(1)} s → ${MB(parts.encoder.length + parts.decoder.length)}`);
+    }
+    const opt = { executionProviders: [S.ep], graphOptimizationLevel: 'all' };
+    const t2 = performance.now();
+    S.se = await ort.InferenceSession.create(parts.encoder, opt); parts.encoder = null;
+    S.sd = await ort.InferenceSession.create(parts.decoder, opt); parts.decoder = null;
+    S.timing.session = performance.now() - t2; S.timing.load = performance.now() - t0;
+    log(`tạo phiên ${S.ep}: ${(S.timing.session / 1000).toFixed(1)} s · tổng nạp ${(S.timing.load / 1000).toFixed(1)} s · vào ${S.se.inputNames}→${S.se.outputNames} / ${S.sd.inputNames}→${S.sd.outputNames}`);
+    // chạy nóng 1 lần
+    const w = 120, x = new Float32Array(3 * CFG.H * w).fill(1); await readTensor(x, w);
+    log('✓ sẵn sàng'); $('synBtn').disabled = false; $('kdBtn').disabled = !TEST && !CFG.testBase;
+    window.__ready = true;
+  } catch (e) {
+    const m = String(e && e.message || e); log('✗ ' + m); console.error(e); window.__error = m; $('loadBtn').disabled = false;
+    if (/f16/.test(m)) log('→ GPU máy này không hỗ trợ fp16: chọn "GPU (WebGPU) · đổi fp16→fp32" hoặc CPU.');
+    else if (/memory|Out of|allocate|RangeError/i.test(m)) log('→ Thiếu bộ nhớ: tải lại trang và chọn "CPU (WASM) · giữ fp16" (dùng ít RAM hơn).');
+  }
+}
+$('loadBtn').onclick = loadAll;
+
+// ───────── tiền xử lý + đọc 1 dòng (giống vietocr process_image + translate greedy) ─────────
+function newW(w, h) { let nw = Math.floor(CFG.H * w / h); nw = Math.ceil(nw / CFG.round) * CFG.round; return Math.min(Math.max(nw, CFG.minW), CFG.maxW); }
+const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+function prepCanvas(src, w, h) {
+  const nw = newW(w, h); cv.width = nw; cv.height = CFG.H;
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, nw, CFG.H);
+  cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+  cx.drawImage(src, 0, 0, nw, CFG.H);
+  const d = cx.getImageData(0, 0, nw, CFG.H).data, n = nw * CFG.H, x = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) { x[i] = d[4 * i] / 255; x[n + i] = d[4 * i + 1] / 255; x[2 * n + i] = d[4 * i + 2] / 255; }
+  return { x, w: nw };
+}
+async function readTensor(x, w) {
+  const ort = S.ort, t0 = performance.now();
+  const eo = await S.se.run({ [S.se.inputNames[0]]: new ort.Tensor('float32', x, [1, 3, CFG.H, w]) });
+  const mem = eo[S.se.outputNames[0]], t1 = performance.now();
+  const ids = [CFG.SOS];
+  for (let s = 0; s <= CFG.maxLen; s++) {
+    const tgt = new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [ids.length, 1]);
+    const o = await S.sd.run({ tgt, memory: mem }), p = o[S.sd.outputNames[0]].data;
+    let k = 0; for (let i = 1; i < p.length; i++) if (p[i] > p[k]) k = i;
+    ids.push(k); o[S.sd.outputNames[0]].dispose && o[S.sd.outputNames[0]].dispose();
+    if (k === CFG.EOS) break;
+  }
+  mem.dispose && mem.dispose();
+  const t2 = performance.now();
+  return { ids, text: decode(ids), ms: t2 - t0, enc: t1 - t0, dec: t2 - t1 };
+}
+function decode(ids) { const a = ids.indexOf(CFG.SOS) >= 0 ? 1 : 0, b = ids.indexOf(CFG.EOS); return ids.slice(a, b < 0 ? undefined : b).map(i => S.vocab[i]).join(''); }
+const nfc = s => (s || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function imgFrom(blobOrUrl) {
+  const blob = typeof blobOrUrl === 'string' ? await (await fetch(blobOrUrl)).blob() : blobOrUrl;
+  return { bmp: await createImageBitmap(blob), url: URL.createObjectURL(blob) };
+}
+
+// ───────── kết quả ─────────
+function env() {
+  const ua = navigator.userAgent, m = ua.match(/(Android [\d.]+|iPhone OS [\d_]+|Windows NT [\d.]+|Mac OS X [\d_]+|Linux x86_64)/);
+  return `${m ? m[1] : ua.slice(0, 60)} · ${navigator.hardwareConcurrency || '?'} nhân · ${navigator.deviceMemory ? navigator.deviceMemory + ' GB RAM · ' : ''}${S.ep}${S.conv ? ' fp32 (đổi lúc tải)' : ' fp16'} · ${S.ort.env.wasm.numThreads} luồng · nạp ${(S.timing.load / 1000).toFixed(1)} s (tải ${(S.timing.download / 1000).toFixed(1)}${S.timing.convert ? ', đổi ' + (S.timing.convert / 1000).toFixed(1) : ''}, tạo phiên ${(S.timing.session / 1000).toFixed(1)})`;
+}
+function showSummary(k) {
+  $('sumCard').hidden = false;
+  $('kpi').innerHTML = k.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+  $('env').textContent = env();
+}
+function setRunning(on) { for (const id of ['synBtn', 'kdBtn', 'loadBtn']) $(id).disabled = on || (id === 'kdBtn' && !TEST && !CFG.testBase) || (id === 'loadBtn' && !!S.se); $('stopBtn').disabled = !on; S.stop = false; }
+$('stopBtn').onclick = () => { S.stop = true; };
+const stats = a => { const s = [...a].sort((x, y) => x - y); return { avg: a.reduce((x, y) => x + y, 0) / a.length, med: s[s.length >> 1], max: s[s.length - 1] }; };
+
+// 1) ảnh mẫu tự vẽ (không cần dữ liệu thật) — đo tốc độ
+const SYN = ['Thứ 2', '21/12/2026', 'Tiết 1, 2', '07:00 - 08:30', 'IC3 GS6 LV2', 'PM1', '8/17', 'Nguyễn Phan Quốc Hưng', 'Lê Đức Huy', 'Bùi Nguyễn Duy Phương',
+  'Thứ 6', 'Tiết 6, 7', 'PM2', '3/1', 'Trần Thị Ngọc Hân', 'Võ Hoàng Minh Huy', '13:30 - 15:00', 'IC3 GS6 LV1', 'Nguyễn Kỳ Châu', 'Đặng Nhật Tiến'];
+$('synBtn').onclick = async () => {
+  setRunning(true); $('tblCard').hidden = false;
+  const tb = $('tbl'); tb.innerHTML = '<tr><th>ảnh</th><th>chữ vẽ</th><th>VietOCR đọc</th><th>ms</th></tr>';
+  const ms = [], enc = []; let ok = 0;
+  const c2 = document.createElement('canvas'), g = c2.getContext('2d');
+  for (let i = 0; i < SYN.length && !S.stop; i++) {
+    const t = SYN[i]; g.font = '600 30px Arial, sans-serif'; const w = Math.ceil(g.measureText(t).width) + 24;
+    c2.width = w; c2.height = 52; g.fillStyle = '#fff'; g.fillRect(0, 0, w, 52); g.fillStyle = '#111'; g.font = '600 30px Arial, sans-serif'; g.textBaseline = 'middle'; g.fillText(t, 12, 27);
+    const { x, w: nw } = prepCanvas(c2, w, 52), r = await readTensor(x, nw); ms.push(r.ms); enc.push(r.enc); ok += nfc(r.text) === t;
+    tb.insertAdjacentHTML('beforeend', `<tr><td><img src="${c2.toDataURL()}"></td><td>${esc(t)}</td><td class="${nfc(r.text) === t ? 'ok' : 'bad'}">${esc(r.text)}</td><td>${r.ms.toFixed(0)}</td></tr>`);
+    bar((i + 1) / SYN.length); await sleep(0);
+  }
+  const st = stats(ms);
+  showSummary([[`${(st.avg / 1000).toFixed(2)} s`, 'trung bình / dòng'], [`${(st.med / 1000).toFixed(2)} s`, 'trung vị / dòng'], [`${(stats(enc).avg / 1000).toFixed(2)} s`, 'trong đó encoder'],
+    [`${ok}/${ms.length}`, 'đọc đúng ảnh tự vẽ'], [`${(st.avg * 60 / 1000).toFixed(0)} s`, 'ước tính 60 dòng tên (1 ảnh lịch)']]);
+  window.__syn = { n: ms.length, ok, avg: st.avg, med: st.med, enc: stats(enc).avg };
+  setRunning(false);
+};
+
+// 2) gói test KD: so với Python
+let TEST = null;   // {vec, idx, bin, img(file) → Blob|url}
+$('zipIn').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    log('đọc gói test…'); await loadScript('https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js');
+    const z = fflate.unzipSync(new Uint8Array(await f.arrayBuffer())), get = n => { const k = Object.keys(z).find(k => k.endsWith(n)); if (!k) throw new Error('gói thiếu ' + n); return z[k]; };
+    TEST = { vec: JSON.parse(td.decode(get('kd_test_vectors.json'))), idx: JSON.parse(td.decode(get('kd_lanczos.json'))), bin: get('kd_lanczos.bin'), img: n => new Blob([get('lines/' + n)], { type: 'image/png' }) };
+    log(`✓ gói test: ${TEST.vec.length} dòng`); $('kdBtn').disabled = !S.se;
+  } catch (e) { log('✗ ' + e.message); }
+};
+async function loadTestFromBase() {
+  const b = CFG.testBase.replace(/\/?$/, '/'), j = async n => (await fetch(b + n)).json();
+  TEST = { vec: await j('kd_test_vectors.json'), idx: await j('kd_lanczos.json'), bin: new Uint8Array(await (await fetch(b + 'kd_lanczos.bin')).arrayBuffer()), img: n => b + 'lines/' + n };
+}
+$('kdBtn').onclick = async () => {
+  setRunning(true);
+  try {
+    if (!TEST) await loadTestFromBase();
+    $('tblCard').hidden = false;
+    const tb = $('tbl'); tb.innerHTML = '<tr><th>#</th><th>ảnh</th><th>cột</th><th>đáp án</th><th>Python ONNX</th><th>trang · tensor Python</th><th>trang · canvas</th><th>ms</th></tr>';
+    const R = [], N = TEST.vec.length;
+    for (let i = 0; i < N && !S.stop; i++) {
+      const v = TEST.vec[i], ix = TEST.idx[i];
+      if (ix.file !== v.file) throw new Error('kd_lanczos.json lệch thứ tự ở ' + v.file);
+      const x = new Float32Array(TEST.bin.buffer.slice(TEST.bin.byteOffset + ix.off, TEST.bin.byteOffset + ix.off + 4 * ix.n));
+      const a = await readTensor(x, ix.w);
+      const im = await imgFrom(TEST.img(v.file)), pc = prepCanvas(im.bmp, im.bmp.width, im.bmp.height), c = await readTensor(pc.x, pc.w);
+      const r = { file: v.file, f: v.f, truth: v.truth, py: v.onnx, a: a.text, c: c.text, aSame: same(a.ids, v.onnx_ids), cSame: same(c.ids, v.onnx_ids),
+        aOk: nfc(a.text) === nfc(v.truth), cOk: nfc(c.text) === nfc(v.truth), pyOk: nfc(v.onnx) === nfc(v.truth), ms: a.ms, enc: a.enc, cw: pc.w, pw: ix.w };
+      R.push(r);
+      tb.insertAdjacentHTML('beforeend', `<tr><td>${i + 1}</td><td><img src="${im.url}"></td><td>${v.f}</td><td>${esc(v.truth)}</td><td class="${r.pyOk ? '' : 'bad'}">${esc(v.onnx)}</td>` +
+        `<td class="${r.aSame ? 'ok' : 'bad'}">${r.aSame ? '= Python' : esc(a.text)}</td><td class="${r.cOk ? (r.cSame ? 'ok' : '') : 'bad'}">${r.cSame ? '= Python' : esc(c.text)}</td><td>${a.ms.toFixed(0)}</td></tr>`);
+      bar((i + 1) / N); if (i % 4 === 3) await sleep(0);
+    }
+    const n = R.length, cnt = k => R.filter(r => r[k]).length, st = stats(R.map(r => r.ms));
+    showSummary([[`${cnt('aSame')}/${n}`, 'khớp Python (cùng tensor) — phải bằng n'], [`${cnt('aOk')}/${n}`, 'đúng đáp án (tensor Python)'], [`${cnt('cOk')}/${n}`, 'đúng đáp án (canvas — như trang thật)'],
+      [`${cnt('cSame')}/${n}`, 'canvas ra y hệt Python'], [`${(st.avg / 1000).toFixed(2)} s`, 'trung bình / dòng'], [`${(st.max / 1000).toFixed(2)} s`, 'dòng chậm nhất']]);
+    window.__kd = { n, aSame: cnt('aSame'), aOk: cnt('aOk'), cOk: cnt('cOk'), cSame: cnt('cSame'), pyOk: cnt('pyOk'), avg: st.avg, med: st.med, max: st.max, enc: stats(R.map(r => r.enc)).avg,
+      wrongC: R.filter(r => !r.cOk).map(r => [r.file, r.truth, r.c]), diffA: R.filter(r => !r.aSame).map(r => [r.file, r.py, r.a]), env: env() };
+  } catch (e) { log('✗ ' + e.message); console.error(e); window.__error = e.message; }
+  setRunning(false);
+};
+
+// 3) ảnh dòng của người dùng
+$('imgIn').onchange = async ev => {
+  if (!S.se) { log('Nạp model trước.'); return; }
+  setRunning(true); $('tblCard').hidden = false;
+  const tb = $('tbl'); tb.innerHTML = '<tr><th>ảnh</th><th>VietOCR đọc</th><th>ms</th></tr>'; const ms = [];
+  for (const f of ev.target.files) {
+    if (S.stop) break;
+    const im = await imgFrom(f), pc = prepCanvas(im.bmp, im.bmp.width, im.bmp.height), r = await readTensor(pc.x, pc.w); ms.push(r.ms);
+    tb.insertAdjacentHTML('beforeend', `<tr><td><img src="${im.url}"></td><td>${esc(r.text)}</td><td>${r.ms.toFixed(0)}</td></tr>`);
+  }
+  if (ms.length) showSummary([[`${(stats(ms).avg / 1000).toFixed(2)} s`, 'trung bình / dòng'], [ms.length, 'ảnh']]);
+  setRunning(false); ev.target.value = '';
+};
+if (Q.get('auto')) loadAll();
+</script>
+</body>
+</html>
