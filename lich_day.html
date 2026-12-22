@@ -1083,14 +1083,20 @@ self.onmessage = async e => { const m = e.data;
     ['gv','tg'].forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c);
       const sure=t=>!CFG.voAll && known.has(cleanName(t));
       if(f==='gv' && sure(c.lines.join(' '))) return;
-      c.boxes.forEach((b,k)=>{ if(!/[a-zA-ZÀ-ỹ]/.test(c.lines[k]||'') || (f==='tg' && sure(c.lines[k]))) return; jobs.push({c,k,b}); }); }));
+      c.boxes.forEach((b,k)=>{ if((c.lines[k] && !/[a-zA-ZÀ-ỹ]/.test(c.lines[k])) || (f==='tg' && sure(c.lines[k]))) return; jobs.push({c,k,b}); }); }));
+    // cột lớp: chỉ ô mà lich3 không ra đúng dạng, hoặc trái với lần đọc chỉ-chữ-số
+    const cl=t=>(t||'').replace(/\s/g,'').toUpperCase();
+    (cells.lop||[]).forEach((c,bi)=>{ if(!c || seen.has(c)) return; seen.add(c); if(c.boxes.length!==1 || c.lines.length!==1) return;
+      const t=cl(c.lines[0]), t2=cl(cells.lop2 && cells.lop2[bi] && cells.lop2[bi].lines.join(''));
+      if(!CFG.voAll && /^(\d{1,2}A\d{1,2}|\d[.\/]\d{1,2})$/.test(t) && t===t2) return;
+      jobs.push({c, k:0, b:c.boxes[0]}); });
     if(!jobs.length) return 0;
     const show=()=>set(VO.stage==='tai' ? `Đang tải bộ đọc tên VietOCR… ${Math.min(mb(VO.got),mb(VO.total))}/${mb(VO.total)} MB (chỉ lần đầu)` : 'Đang khởi động bộ đọc tên VietOCR…', 95);
     if(VO.stage!=='on'){ VO.onProg=show; show(); it.canSkip=true; paintStatus(it); }
     try{ await Promise.race([getVO(), new Promise((_,rej)=>{ it._skip=()=>rej(new Error('skip')); })]); }
     finally{ VO.onProg=null; it.canSkip=false; paintStatus(it); }
     jobs.forEach(j=>j.cv=lineCanvas(G,j.b,s));
-    await voRead(jobs, (d,n)=>set(`Đang đọc lại tên ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
+    await voRead(jobs, (d,n)=>set(`Đang đọc lại tên, lớp ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
     jobs.forEach(j=>{ const c=j.c; c.vo=c.vo||c.lines.map(()=>null); c.vop=c.vop||c.lines.map(()=>null); c.vo[j.k]=j.vo; c.vop[j.k]=Math.round(j.p*1000)/1000; });
     return jobs.length;
   }
@@ -1115,14 +1121,30 @@ self.onmessage = async e => { const m = e.data;
       lum[i]=.299*r+.587*g+.114*b;
       if(r>140 && g<120 && b<120 && r-g>60 && r-b>50) red[i]=1;
     }
-    let best=null, lastErr=null;
+    let best=null, lastErr=null; const tried=[];
     for(const th of [170,200,225]){
       const dark=new Uint8Array(N); for(let i=0;i<N;i++) if(lum[i]<th) dark[i]=1;
-      try{ const G=analyzeMask(cv,W,H,dark,red); G.th=th; if(!best || G.bands.length>best.bands.length*1.15) best=G; }
+      try{ const G=analyzeMask(cv,W,H,dark,red); G.th=th; tried.push(G); if(!best || G.bands.length>best.bands.length*1.15) best=G; }
       catch(e){ lastErr=e; }
     }
     if(!best) throw lastErr;
-    return best;
+    return addFaintLines(best, tried);
+  }
+  // Trong cùng một ảnh có đường kẻ nhạt hơn hẳn các đường khác → ngưỡng được chọn bỏ sót, 2 dòng lịch dính làm một.
+  // Lấy thêm đường ngang mà ngưỡng cao hơn thấy: phải mảnh, nằm TRONG bảng (lưới xám dưới bảng thì bỏ), cách đường khác ít nhất nửa dòng.
+  function addFaintLines(G, tried){
+    const top=G.bands[0].y0, bot=G.bands[G.bands.length-1].y1, half=0.5*median(G.bands.map(b=>b.y1-b.y0+1)), add=[];
+    for(const T of tried){
+      if(T.th<=G.th || T.cols.length!==G.cols.length) continue;
+      const ex=T.hl.filter(l=>l.a>top+4 && l.b<bot-4 && !G.hl.some(q=>Math.abs(q.a+q.b-l.a-l.b)<=6));
+      if(ex.some(l=>l.b-l.a>4)) continue;            // mảng tối dày = ảnh chụp màn hình nhiễu, không tin ngưỡng này
+      ex.forEach(l=>{ if([...G.hl, ...add].every(q=>Math.min(Math.abs(q.a-l.b),Math.abs(q.b-l.a))>=half)) add.push({a:l.a, b:l.b, T}); });
+    }
+    if(!add.length) return G;
+    // tô đường nhạt vào mặt nạ rồi tính lại, để phần nhận ô gộp (sepAbove) và xoá đường kẻ cũng thấy nó
+    const dark=G.dark.slice(); add.forEach(l=>{ for(let i=l.a*G.W;i<(l.b+1)*G.W;i++) if(l.T.dark[i]) dark[i]=1; });
+    try{ const R=analyzeMask(G.cv,G.W,G.H,dark,G.red); if(R.cols.length===G.cols.length && R.bands.length>G.bands.length){ R.th=G.th; R.faint=add.length; return R; } }catch(e){}
+    return G;
   }
   function analyzeMask(cv,W,H,dark,red){
     const hy=[];
@@ -1257,6 +1279,12 @@ self.onmessage = async e => { const m = e.data;
       cells[f]=bands.map(()=>null);
       blocks.forEach(bl=>{ const all=bl.flatMap(bi=>per[bi]); const tl=toLines(all); const cell={lines:tl.map(l=>l.t), boxes:tl.map(l=>({...l.box, x0:c.x0+5, x1:c.x1-5})), conf:all.length?Math.min(...all.map(w=>w.c)):100, avg:all.length?all.reduce((a,w)=>a+w.c,0)/all.length:100, block:bl}; bl.forEach(bi=>cells[f][bi]=cell); });
     }
+    // ô lớp / giáo viên có nét chữ mà lượt tìm chữ bỏ qua (vd "4/11") → lấy cả ô làm 1 dòng cho lich3 / VietOCR đọc
+    ['lop','gv'].forEach(f=>(cells[f]||[]).forEach((c,bi)=>{ if(!c || c.lines.length || c.block.length!==1) return;
+      const col=G.cols[idx[f]], b=bands[bi], my=Math.max(3,Math.round((b.y1-b.y0)*0.12)); let ink=0, x0=1e9, x1=0, y0=1e9, y1=0;
+      for(let y=b.y0+my;y<=b.y1-my;y++) for(let x=col.x0+4;x<=col.x1-4;x++) if(G.dark[y*G.W+x]){ ink++; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+      if(ink<15 || y1-y0<6 || x1-x0<4) return;
+      c.lines=['']; c.boxes=[{x0:col.x0+5, x1:col.x1-5, y0, y1}]; c.conf=c.avg=0; }));
     // đọc lại từng dòng bằng model fine-tune (lần đọc cột ở trên chỉ dùng để tìm vị trí dòng)
     it.lineModel = '';
     if(LINE.state!=='tat' && LINE.state!=='loi'){
@@ -1276,20 +1304,20 @@ self.onmessage = async e => { const m = e.data;
     it.voN=0; it.voNote='';
     if(opt.vo!==false && voOn()){
       try{ it.voN=await voNames(it, cells, G, s, set); }
-      catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên đọc bằng lich3';
-        else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên đọc bằng lich3'; console.warn('VietOCR:', e); } }
+      catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên và lớp đọc bằng lich3';
+        else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên và lớp đọc bằng lich3'; console.warn('VietOCR:', e); } }
     }
     const redCols=['tiet','mon','pm','lop','gv','tg'].filter(f=>idx[f]!==undefined).map(f=>G.cols[idx[f]]);
     const reds=bands.map(b=>redCols.reduce((a,c)=>a+redCount(G,b,c),0));
     const redThr = Math.max(25, 0.004*median(bands.map(b=>b.y1-b.y0))*G.W/4);
     set('Đang sửa lỗi…', 97);
-    it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel, vo:Object.fromEntries(['gv','tg'].map(f=>[f,(cells[f]||[]).map(c=>c&&c.vo||null)]))};
+    it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel, vo:Object.fromEntries(['lop','gv','tg'].map(f=>[f,(cells[f]||[]).map(c=>c&&c.vo||null)]))};
     parse(it, bands, cells, reds.map(r=>r>=redThr), topText);
     it._ctx={G, cells, bands, s};
     it.done=true; it.prog=100; it._tDone=Date.now();
     const nw=it.rows.reduce((a,r)=>a+Object.keys(r.flags).length,0);
     it.status = `Xong · ${it.rows.length} dòng` + (nw?` · ${nw} ô cần kiểm tra`:' · không có ô nào cần kiểm tra')
-      + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'') + (it.voN?` + VietOCR (${it.voN} dòng tên)`:'') + (it.voNote?` · ${it.voNote}`:'');
+      + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'') + (it.voN?` + VietOCR (${it.voN} dòng)`:'') + (it.voNote?` · ${it.voNote}`:'');
   }
 
   /* ---------- 3. Hiểu nội dung ---------- */
@@ -1490,7 +1518,7 @@ self.onmessage = async e => { const m = e.data;
       // phòng
       const pmTxt=txt('pm',bi).replace(/\s+/g,' ').trim(), pmRaw=pmTxt.replace(/\s/g,'').toUpperCase(), pmM=/^P[MN]?([0-9OILS|]{1,2})$/.exec(pmRaw);
       if(!pmM && /^PM ?[A-Z]{2,4}$/i.test(pmTxt)) r.pm=pmTxt.toUpperCase().replace(/^PM ?/,'PM ');
-      else if(!pmM && /d[aạ]y|l[oớ]p|online|s[aâ]n/i.test(pmTxt)) r.pm = key(pmTxt)==='day tai lop' ? 'Dạy tại lớp' : pmTxt;
+      else if(!pmM && /d[aạ]y|l[oớ]p|online|s[aâ]n/i.test(pmTxt)) r.pm = sim(pmTxt,'day tai lop')>=0.8 ? 'Dạy tại lớp' : pmTxt;
       else if(pmM){ const dg=fixDigits(pmM[1]); r.pm='PM'+dg;
         if(dg.length>1){ if(dg[0]===dg[1]) r.pm='PM'+dg[0]; r.flags.pm='OCR đọc "'+pmRaw+'" — kiểm tra số phòng'; }
         else if(r.pm!==pmRaw) r.fixed.pm='OCR đọc: '+pmRaw; } else { r.pm=pmRaw; r.flags.pm='Không đọc được phòng máy'; }
@@ -1511,12 +1539,23 @@ self.onmessage = async e => { const m = e.data;
       else if(lop!==lopRaw) r.fixed.lop='OCR đọc: '+lopRaw;
       if(!r.flags.lop && conf('lop',bi)<60) r.flags.lop='OCR không chắc chắn';
       // so với lần đọc chỉ-chữ-số
+      const lop1 = okLop(lop) ? lop : '';
       const l2m=/^(\d{1,2}A\d{1,2}|\d[.\/]\d{1,2})/.exec(txt('lop2',bi).replace(/\s/g,''));
       if(l2m && okLop(l2m[1])){
         const b2=l2m[1];
         if(b2===lop){ if(r.flags.lop && !/không đúng dạng/.test(r.flags.lop)) { delete r.flags.lop; r.fixed.lop=r.fixed.lop||('Hai lần đọc khớp nhau: '+b2); } }
         else if(r.flags.lop){ r.fixed.lop='Đọc lại chỉ với chữ số: '+b2+' (lần đầu: '+(lopRaw||'—')+')'; delete r.flags.lop; lop=b2; }
         else { r.flags.lop='Hai lần đọc khác nhau: '+lop+' / '+b2+' — kiểm tra'; lop=b2; }
+      }
+      // B4: VietOCR đọc lại ô lớp còn nghi ngờ — trùng với một trong hai lần kia thì nhận, đứng một mình thì vẫn tô vàng
+      const lc=cells.lop && cells.lop[bi]; let vl=((lc && lc.vo && lc.vo[0])||'').replace(/\s/g,'').toUpperCase().replace(/^[^0-9]+|[^0-9]+$/g,'');
+      if(lopSep) vl=vl.replace(/[.\/]/,lopSep).replace(/^(\d)(\d)$/,'$1'+lopSep+'$2');
+      if(lopSep==='/') vl=vl.replace(/^(\d)[1I|L](\d)$/,'$1/$2');        // dấu gạch bị đọc thành số 1: "517" → 5/7
+      if(vl && okLop(vl) && !lopSuffix){
+        const l2=l2m && okLop(l2m[1]) ? l2m[1] : '', seen3='lich3: '+(lopRaw||'—')+', chỉ chữ số: '+(l2||'—')+', VietOCR: '+vl;
+        if(vl===lop1 || vl===l2){ delete r.flags.lop; if(vl!==lopRaw) r.fixed.lop='Hai trong ba lần đọc khớp nhau ('+seen3+')'; }
+        else { delete r.fixed.lop; r.flags.lop='Các lần đọc khác nhau ('+seen3+') — kiểm tra'; }
+        lop=vl;
       }
       r.lop=lop+lopSuffix;
       // giáo viên
@@ -1530,6 +1569,10 @@ self.onmessage = async e => { const m = e.data;
       if(tgFix.length) r.fixed.tg='OCR đọc: '+tgFix.join(', ');
       if(tgWarn.length){ r.flags.tg='Tên cần kiểm tra: '+tgWarn.join(', ')+(r._tgN.length?' ('+r._tgN.join('; ')+')':''); r.kind.tg='newname'; }
       r.dc=!!reds[bi];
+      // lưới an toàn: phòng/lớp/môn mà có từ 2 cột chứa 2 dòng chữ → nhiều khả năng 2 dòng lịch bị dính (sót đường kẻ)
+      const nl = f => cells[f] && cells[f][bi] && cells[f][bi].block.length===1 ? cells[f][bi].lines.length : 0;
+      if(['mon','pm','lop'].filter(f=>nl(f)>=2).length>=2){ r.stuck=true;
+        ['pm','lop','gv'].forEach(f=>r.flags[f]='Có vẻ 2 dòng lịch bị dính làm một: xem lại ảnh, sửa dòng này rồi bấm "Thêm dòng" cho dòng còn lại'); }
       ['tiet','mon'].forEach(f=>{ if(f==='mon' && r._monOk) return; if(!r.flags[f] && !r.fixed[f] && conf(f,bi)<50) r.flags[f]='OCR không chắc chắn'; });
       rows.push(r);
       r._bi=bi;
@@ -1557,7 +1600,7 @@ self.onmessage = async e => { const m = e.data;
       dates.forEach(d=>notes.push({d, text:nice, cancel}));
     });
     // giai đoạn 2: nhớ bản trang đề xuất (trước khi soát) để biết lúc Lưu ô nào người dùng phải sửa
-    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed), vo:Object.fromEntries(['gv','tg'].filter(f=>cells[f] && cells[f][r._bi] && cells[f][r._bi].vo).map(f=>[f, cells[f][r._bi].vo.map((t,i)=>t||cells[f][r._bi].lines[i]).join('\n')])) }; });
+    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed), vo:Object.fromEntries(['lop','gv','tg'].filter(f=>cells[f] && cells[f][r._bi] && cells[f][r._bi].vo).map(f=>[f, cells[f][r._bi].vo.map((t,i)=>t||cells[f][r._bi].lines[i]).join('\n')])) }; });
     it._orig={rows:rows.slice(), sel:it.school.sel, name:it.school.name, weekStart:it.weekStart};
     it.rows=rows; it.notes=notes;
   }
@@ -1569,8 +1612,8 @@ self.onmessage = async e => { const m = e.data;
   function openImp(){ imp.classList.add('on'); document.body.style.overflow='hidden'; paintVoTip(); if(voOn()) getVO().catch(()=>{}); }   // tải sẵn VietOCR trong lúc chọn ảnh
   function paintVoTip(){
     const t=document.getElementById('voTip'); t.hidden=!(PHONE || voCan());
-    t.innerHTML = PHONE ? 'Trên điện thoại, tên được đọc bằng bộ đọc nhẹ, kém hơn máy tính: nhớ soát kỹ cột giáo viên và trợ giảng.'
-      : `<label><input type="checkbox" id="voChk" ${voOn()?'checked':''}> Đọc lại tên bằng VietOCR: đúng hơn với giáo viên, trợ giảng mới. Lần đầu tải khoảng 90 MB, sau đó lưu trong trình duyệt.</label>`;
+    t.innerHTML = PHONE ? 'Trên điện thoại, tên và lớp được đọc bằng bộ đọc nhẹ, kém hơn máy tính: nhớ soát kỹ cột lớp, giáo viên và trợ giảng.'
+      : `<label><input type="checkbox" id="voChk" ${voOn()?'checked':''}> Đọc lại tên và lớp bằng VietOCR: đúng hơn với giáo viên, trường mới. Lần đầu tải khoảng 90 MB, sau đó lưu trong trình duyệt.</label>`;
     const c=document.getElementById('voChk'); if(c) c.onchange=()=>{ try{ localStorage.setItem(VOK, c.checked?'1':'0'); }catch(e){} if(c.checked) getVO().catch(()=>{}); };
   }
   // điện thoại chủ yếu để xem lịch: nút nhập ảnh thu xuống cuối trang (dự phòng)
@@ -1662,7 +1705,7 @@ self.onmessage = async e => { const m = e.data;
           <label>Nếu tuần này đã có lịch trường này<select data-k="mode"><option value="replace" ${it.mode==='replace'?'selected':''}>Thay bằng lịch mới</option><option value="append" ${it.mode==='append'?'selected':''}>Gộp thêm vào</option></select></label>
         </div>
         <div class="ic-sum">${it.school.sel!=='__new' && it.school.score<0.8 ? '<span class="w">⚠ Kiểm tra lại tên trường</span>':''}
-          <span>${it.rows.length} dòng</span>${nW?`<span class="w">${nW} dòng cần kiểm tra</span>`:''}${nF?`<span class="f">${nF} ô đã tự sửa</span>`:''}
+          <span>${it.rows.length} dòng</span>${nW?`<span class="w">${nW} dòng cần kiểm tra</span>`:''}${nF?`<span class="f">${nF} ô đã tự sửa</span>`:''}${it.rows.some(r=>r.stuck)?`<span class="w">⚠ ${it.rows.filter(r=>r.stuck).length} dòng có thể bị dính 2 dòng làm một</span>`:''}
           <label><input type="checkbox" data-k="onlyflag" ${it.onlyflag?'checked':''}> Chỉ hiện dòng cần kiểm tra</label></div>
         <div class="rvwrap"><table class="rv"><thead><tr><th>Lưu</th>${FIELDS.map(f=>`<th style="width:${f[3]}px">${f[1]}</th>`).join('')}<th title="Lịch có điều chỉnh">ĐC</th><th></th></tr></thead>
           <tbody>${it.rows.map((r,i)=> (it.onlyflag && !Object.keys(r.flags).length && !Object.keys(validate(r,it)).length) ? '' : rowHTML(it,r,i)).join('')}</tbody></table></div>
