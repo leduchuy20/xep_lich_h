@@ -8,141 +8,149 @@
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
-    --bg:#f4f5f7; --card:#fff; --ink:#1b1f27; --muted:#6b7280; --line:#e5e7eb; --soft:#f1f3f6;
-    --red:#dc2626; --amber:#d97706; --green:#059669; --accent:#1e3a8a;
-    --hour:64px;
-    --radius:12px;
+    --bg:#fff; --card:#fff; --ink:#231c4a; --muted:#645f80; --line:#dedbea; --soft:#f5f3fb;
+    --red:#c81e3a; --amber:#a35200; --green:#0b7a53; --accent:#3d2c8d;
+    --radius:10px;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
     font-family:"Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;line-height:1.45}
   a{color:var(--accent)}
-  .wrap{max-width:1240px;margin:0 auto;padding:20px 20px 60px}
+  .wrap{max-width:1240px;margin:0 auto;padding:18px 24px 48px}
+  .an{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-  /* ---------- Header ---------- */
-  header{display:flex;flex-wrap:wrap;align-items:center;gap:14px 20px;margin-bottom:18px}
-  .title h1{margin:0;font-size:22px;letter-spacing:-.01em}
-  .title p{margin:2px 0 0;color:var(--muted);font-size:13px}
+  /* ---------- Đầu trang: tuần nào, xem gì ---------- */
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:26px}
   .spacer{flex:1}
-  .weeknav{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px}
-  .weeknav button,.weeknav select{border:0;background:transparent;font:inherit;color:inherit;padding:6px 10px;border-radius:7px;cursor:pointer}
-  .weeknav button:hover{background:var(--soft)}
-  .weeknav button:disabled{opacity:.3;cursor:default;background:transparent}
-  .weeknav select{font-weight:600}
-  .tabs{display:flex;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px;gap:4px}
-  .tabs button{border:0;background:transparent;font:inherit;font-weight:500;padding:7px 14px;border-radius:7px;cursor:pointer;color:var(--muted)}
-  .tabs button.on{background:var(--ink);color:#fff}
+  .weeknav{display:flex;align-items:center;gap:2px;margin-left:-8px}
+  .weeknav button{border:0;background:transparent;font:inherit;color:inherit;border-radius:8px;cursor:pointer;min-height:40px}
+  .weeknav button:hover:not(:disabled){background:var(--soft)}
+  .weeknav button:disabled{opacity:.25;cursor:default}
+  #prevW,#nextW{width:36px;font-size:24px;line-height:1}
+  .weeknav select{border:0;background:transparent;font:inherit;font-size:19px;font-weight:700;letter-spacing:-.01em;color:inherit;padding:6px 2px;border-radius:8px;cursor:pointer;max-width:100%}
+  #thisW{padding:0 12px;font-weight:600;color:var(--accent)}
+  #thisW[hidden]{display:none}
+  .tabs{display:flex;background:var(--soft);border-radius:10px;padding:3px}
+  .tabs button{border:0;background:transparent;font:inherit;font-weight:600;padding:7px 14px;border-radius:8px;cursor:pointer;color:var(--muted)}
+  .tabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(35,28,74,.18)}
 
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:16px}
   .card h2{margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:8px}
   .card h2 small{font-weight:400;color:var(--muted);font-size:12.5px}
 
-  /* ---------- Stats ---------- */
-  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.6fr);gap:12px;margin-bottom:16px}
   .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
   .stat .k{color:var(--muted);font-size:12.5px}
   .stat .v{font-size:26px;font-weight:700;letter-spacing:-.02em;margin-top:2px}
   .stat .v span{font-size:14px;font-weight:500;color:var(--muted);margin-left:3px}
   .stat .sub{font-size:12px;color:var(--muted);margin-top:2px}
-  .rolebar{display:flex;height:8px;border-radius:5px;overflow:hidden;background:var(--soft);margin-top:8px}
-  .rolebar i{display:block;height:100%}
-  .sbars{display:flex;flex-direction:column;gap:7px;margin-top:6px}
-  .sbar{display:grid;grid-template-columns:110px 1fr 92px;gap:8px;align-items:center;font-size:12.5px}
-  .sbar .track{height:10px;background:var(--soft);border-radius:5px;overflow:hidden}
-  .sbar .track i{display:block;height:100%;border-radius:5px}
-  .sbar .n{color:var(--muted);text-align:right;white-space:nowrap}
-  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}
 
-  /* ---------- Travel ---------- */
-  .route{display:grid;grid-template-columns:96px 1fr;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
-  .route:first-of-type{border-top:0;padding-top:2px}
-  .route .day b{display:block}
-  .route .day span{color:var(--muted);font-size:12.5px}
-  .chain{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-  .stint{border-radius:9px;padding:6px 10px;font-size:13px;border:1px solid}
-  .stint b{font-weight:600}
-  .stint .tm{color:var(--muted);font-size:12px}
-  .gap{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:4px 9px;border-radius:20px;font-weight:500;white-space:nowrap}
-  .gap.ok{background:#ecfdf5;color:#047857}
-  .gap.warn{background:#fffbeb;color:#b45309}
-  .gap.tight{background:#fff1f2;color:#be123c}
-  .gap.conflict{background:var(--red);color:#fff}
-  .gap a{color:inherit;font-weight:600}
-  .arrow{color:#9ca3af}
-  .route .meta{grid-column:2;color:var(--muted);font-size:12.5px;margin-top:5px}
-  .route .meta b{color:var(--ink);font-weight:600}
-  .alert{font-size:12.5px;margin-top:6px;color:#be123c;font-weight:500}
-  .summary{font-size:13px;color:var(--muted);margin:-4px 0 10px}
+  /* ---------- Buổi kế tiếp ---------- */
+  .next{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;border-left:6px solid var(--c,var(--line));padding:2px 0 2px 18px;margin-bottom:26px}
+  .next>div{flex:0 1 auto;min-width:0}
+  .next h2{margin:0;font-size:25px;line-height:1.25;letter-spacing:-.015em;font-weight:700;text-wrap:balance}
+  .next p{margin:5px 0 0;color:var(--muted);font-size:14.5px}
+  .next .btn{text-decoration:none;white-space:nowrap}
+  .warnbox{border-radius:var(--radius);background:#fdecef;color:#9b1230;padding:10px 14px;margin-bottom:18px;font-weight:600}
+  .warnbox div+div{margin-top:4px}
 
-  /* ---------- Week grid ---------- */
-  .grid{display:grid;border-top:1px solid var(--line);position:relative}
-  .gh{position:sticky;top:0;background:var(--card);z-index:3;padding:8px 6px;border-bottom:1px solid var(--line);text-align:center;min-height:56px}
-  .gh b{display:block;font-size:13.5px}
-  .gh span{color:var(--muted);font-size:12px}
-  .gh.today b,.gh.today span{color:var(--red)}
-  .gh .notes{display:flex;flex-direction:column;gap:3px;margin-top:4px}
-  .chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--soft);color:var(--muted);font-weight:500}
-  .chip.red{background:#fee2e2;color:#b91c1c}
-  .times{position:relative;border-right:1px solid var(--line)}
-  .times div{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:var(--muted)}
-  .col{position:relative;border-right:1px solid var(--line)}
-  .col:last-child{border-right:0}
-  .col.today{background:#fff7f7}
-  .hl{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
-  .hl.half{border-top:1px dashed #eef0f3}
-  .nowline{position:absolute;left:0;right:0;border-top:2px solid var(--red);z-index:2}
-  .nowline::before{content:"";position:absolute;left:-4px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--red)}
-  .empty{position:absolute;inset:40% 0 auto;text-align:center;color:#c0c4cc;font-size:12px}
+  /* ---------- Thời khoá biểu tuần: cột = thứ, hàng = buổi, khối màu = một trường ---------- */
+  .tkb{display:grid;border-top:2px solid var(--ink)}
+  .buoi{grid-column:1;padding:14px 10px 0 0;font-size:13px;font-weight:600;color:var(--muted);border-top:1px solid var(--line)}
+  .buoi.dau{border-top:0}
+  .ngay{display:grid;grid-row:1/-1;grid-template-rows:subgrid;min-width:0;border-left:1px solid var(--line)}
+  .ngay>h3{margin:0;padding:10px 8px 12px;font-size:15px;line-height:1.3;font-weight:700}
+  .ngay>h3 span{display:block;font-weight:400;font-size:13px;color:var(--muted)}
+  .ngay.nay>h3{background:var(--ink);color:#fff}
+  .ngay.nay>h3 span{color:#d6d1ee}
+  .ngay.nghi:not(.nay)>h3{font-weight:500;color:var(--muted)}
+  .o{padding:8px 8px 12px;border-top:1px solid var(--line);min-width:0;container-type:inline-size}
+  @container (max-width:205px){ .khoi .ca{grid-template-columns:42px minmax(0,1fr)} .khoi .ca .noi{grid-column:1/-1;margin-top:3px} .khoi .ca .noi small{display:inline;margin-left:6px} }
+  .xem{display:none;border:0;background:none;font:inherit;font-size:14px;color:var(--accent);text-decoration:underline;text-underline-offset:3px;padding:4px 0;cursor:pointer}
+  .nghitxt{font-size:13px;color:var(--muted);padding:6px 0}
+  .ngay.qua .khoi,.ngay.qua .di{opacity:.55}
 
-  .blk{position:absolute;border-radius:8px;padding:4px 7px;overflow:hidden;cursor:pointer;font-size:12px;line-height:1.3;
-       border-left:4px solid;transition:transform .08s, box-shadow .08s}
-  .blk:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.12);z-index:4}
-  .blk .l1{display:flex;justify-content:space-between;gap:4px;font-weight:700;font-size:13px}
-  .blk .l2,.blk .l3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
-  .blk.tg{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.55) 0 6px,transparent 6px 12px)}
-  .role{font-size:10px;font-weight:700;padding:0 5px;border-radius:4px;background:rgba(255,255,255,.8);height:16px;line-height:16px;flex:none}
-  .blk.cancel{opacity:.45;text-decoration:line-through}
-  .dc{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-left:3px;vertical-align:1px}
+  .khoi{border:1px solid var(--c);border-radius:10px;overflow:hidden;background:#fff}
+  .khoi+.khoi{margin-top:8px}
+  .khoi header{margin:0;display:grid;grid-template-columns:1fr auto;gap:0 6px;align-items:center;background:var(--c);color:#fff;padding:7px 6px 7px 11px}
+  .khoi header b{font-size:14.5px;line-height:1.3}
+  .khoi header span{grid-column:1;font-size:12.5px}
+  .khoi header a{grid-column:2;grid-row:1/3;display:grid;place-items:center;width:34px;height:34px;border-radius:8px;color:#fff}
+  .khoi header a:hover{background:rgba(255,255,255,.2)}
+  .khoi header a:focus-visible{outline-color:#fff;outline-offset:-3px}
+  .khoi header svg{width:18px;height:18px}
+  .khoi .gc{padding:6px 11px;font-size:12.5px;font-weight:600;background:var(--t);color:var(--c)}
+  .ca{display:grid;grid-template-columns:42px minmax(50px,auto) minmax(0,1fr);gap:0 9px;align-items:center;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:none;font:inherit;color:inherit;padding:7px 8px 7px 11px;cursor:pointer}
+  .khoi header+.ca{border-top:0}
+  .ca:hover{background:var(--t)}
+  .ca .gio{font-weight:600;font-size:13.5px;line-height:1.35}
+  .ca .gio i{display:block;font-style:normal;font-weight:400;font-size:12.5px;color:var(--muted)}
+  .ca .lop{justify-self:start;min-width:50px;text-align:center;font-weight:700;font-size:14.5px;line-height:1.2;padding:5px 7px;border-radius:7px;border:1.5px solid var(--c);color:var(--c);white-space:nowrap}
+  .ca.gv .lop{background:var(--c);color:#fff}
+  .ca .noi{font-size:13px;line-height:1.35;min-width:0}
+  .ca .noi small{display:block;font-size:12.5px;color:var(--muted)}
+  .ca .noi em{display:block;font-style:normal;font-size:12px;font-weight:600;color:var(--red)}
+  .ca.dang{background:var(--t);box-shadow:inset 4px 0 0 var(--c)}
+  .khoi.huy{border:1px dashed #b9b4cf;padding:8px 11px;font-size:13px;color:var(--muted)}
+  .khoi.huy b{display:block;color:var(--ink)}
+  .khoi.huy button{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;cursor:pointer}
+  .di{margin:0 0 8px;padding:2px 0 2px 11px;border-left:2px dashed #b9b4cf;font-size:12.5px;line-height:1.45;color:var(--muted)}
+  .khoi+.di{margin-top:8px}
+  .di.warn{color:var(--amber);border-color:var(--amber);font-weight:600}
+  .di.tight,.di.conflict{color:var(--red);border-color:var(--red);font-weight:600}
+  .di a{white-space:nowrap}
 
-  /* agenda (mobile) */
-  .agenda{display:none}
-  .aday{border-top:1px solid var(--line);padding:10px 0}
-  .aday:first-child{border-top:0}
-  .aday h3{margin:0 0 6px;font-size:14px}
-  .aday h3 span{color:var(--muted);font-weight:400}
-  .aitem{display:grid;grid-template-columns:92px 1fr;gap:10px;padding:7px 10px;border-radius:8px;margin-bottom:5px;border-left:4px solid;cursor:pointer}
-  .aitem .t{font-weight:600;font-size:12.5px}
-  .aitem .d{font-size:12.5px}
+  /* ---------- Tổng kết tuần ---------- */
+  .tong{margin-top:34px;max-width:720px}
+  .tong h2,.tr h2{margin:0;font-size:16px}
+  .tong table{width:100%;border-collapse:collapse;margin-top:6px;font-size:13.5px}
+  .tong th,.tong td{padding:7px 10px 7px 0;text-align:right;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+  .tong tbody th,.tong td{white-space:nowrap}
+  .tong thead th{border-top:0;font-weight:500;color:var(--muted);font-size:12.5px}
+  .tong th:first-child{text-align:left;font-weight:500}
+  .tong tfoot th,.tong tfoot td{border-top:1.5px solid var(--ink);font-weight:700}
+  .mau{display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--c);margin-right:8px;vertical-align:-1px}
+  .trong{padding:40px 0;color:var(--muted);font-size:15px}
+  .trong b{display:block;color:var(--ink);font-size:19px;margin-bottom:4px}
 
-  /* ---------- School view ---------- */
-  .schoolchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-  .schoolchips button{font:inherit;border:1px solid var(--line);background:var(--card);border-radius:20px;padding:7px 14px;cursor:pointer;font-weight:500}
-  .schoolchips button.on{color:#fff}
-  .shead{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin-bottom:6px}
-  .shead h2{margin:0}
-  .shead .addr{color:var(--muted);font-size:13px}
-  .sday{margin-top:18px}
-  .sday h3{margin:0 0 8px;font-size:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-  .sday h3 .cnt{color:var(--muted);font-weight:400;font-size:12.5px}
-  .banner{padding:7px 12px;border-radius:8px;font-size:13px;font-weight:600;margin-bottom:8px}
-  .banner.red{background:#fee2e2;color:#991b1b}
-  .banner.info{background:#eff6ff;color:#1e40af}
-  .tl{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
-  .tlin{position:relative}
-  .tlaxis{position:relative;height:26px;border-bottom:1px solid var(--line);margin-left:64px}
-  .tlaxis div{position:absolute;top:5px;font-size:11px;color:var(--muted);transform:translateX(-50%)}
-  .tlrow{display:flex;border-bottom:1px solid var(--line);height:62px}
-  .tlrow:last-child{border-bottom:0}
-  .tlroom{width:64px;flex:none;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12.5px;background:var(--soft);border-right:1px solid var(--line);position:sticky;left:0;z-index:2}
-  .tltrack{position:relative;flex:none}
-  .tltrack .vl{position:absolute;top:0;bottom:0;border-left:1px dashed #eceef2}
-  .sb{position:absolute;top:5px;bottom:5px;border-radius:7px;padding:3px 7px;font-size:11.5px;line-height:1.3;overflow:hidden;cursor:pointer;border:1px solid}
-  .sb b{font-size:12.5px}
-  .sb .g{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
-  .sb.mine{box-shadow:0 0 0 2.5px var(--ink);z-index:1}
-  .sb.mine::after{content:"Bạn";position:absolute;top:3px;right:4px;background:var(--ink);color:#fff;font-size:9.5px;font-weight:700;padding:0 4px;border-radius:3px}
-  .sb.cancel{opacity:.4;text-decoration:line-through}
-  .sb.unassigned{border-style:dashed}
+  /* ---------- Toàn trường: chọn trường → chọn ngày → bảng giờ × phòng ---------- */
+  .chontr{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+  .chontr button{font:inherit;font-weight:600;border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:9px;padding:8px 14px;cursor:pointer}
+  .chontr button:hover{border-color:var(--c)}
+  .chontr button.on{background:var(--c);border-color:var(--c);color:#fff}
+  .tr p{margin:3px 0 16px;color:var(--muted);font-size:13.5px}
+  .chonng{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border-bottom:2px solid var(--ink)}
+  .chonng button{font:inherit;text-align:left;border:0;background:none;color:inherit;padding:9px 12px 10px;border-radius:9px 9px 0 0;cursor:pointer;min-width:0;line-height:1.35}
+  .chonng button:hover{background:var(--soft)}
+  .chonng b{display:block;font-size:14.5px}
+  .chonng b i{font-style:normal;font-weight:400;font-size:13px;color:var(--muted);margin-left:4px}
+  .chonng span{display:block;font-size:12.5px;color:var(--muted)}
+  .chonng span.ban{color:var(--c);font-weight:700}
+  .chonng u{text-decoration:none}
+  .chonng button.on,.chonng button.on:hover{background:var(--ink);color:#fff}
+  .chonng button.on :is(span,i,.ban){color:#d6d1ee}
+  .bao{margin:16px 0 0;padding:10px 14px;border-radius:var(--radius);background:var(--soft);font-weight:600}
+  .bao.huy{background:#fdecef;color:#9b1230}
+  .bao small{display:block;font-size:13px;font-weight:400}
+  .goc{margin-top:14px}
+  .goc summary{cursor:pointer;font-weight:600;color:var(--accent);padding:6px 0}
+  .bang{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:6px}
+  .bang thead th{font-size:13.5px;font-weight:600;text-align:left;padding:12px 10px 8px;color:var(--muted)}
+  .bang thead th:first-child{width:96px;padding-left:0}
+  .bang tbody th{text-align:left;vertical-align:top;padding:13px 8px 10px 0;font-size:14.5px;line-height:1.35;border-top:1px solid var(--line)}
+  .bang tbody th span{display:block;font-weight:400;font-size:12.5px;color:var(--muted)}
+  .bang td{vertical-align:top;padding:4px;border-top:1px solid var(--line);height:1px}
+  .bang td .lt{display:flex;flex-direction:column;justify-content:flex-start;width:100%;height:100%;text-align:left;border:0;background:none;font:inherit;font-size:13px;line-height:1.4;color:inherit;padding:8px 9px;border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
+  .bang td .lt:hover{background:var(--soft)}
+  .lt b{font-size:15px;margin-right:6px}
+  .lt i{font-style:normal;font-size:12.5px;color:var(--muted)}
+  .lt span{display:block}
+  .lt .tgv{color:var(--muted);font-size:12.5px}
+  .lt .ph{display:none}
+  .lt .doi{color:var(--red);font-size:12px;font-weight:600}
+  .bang td .lt.minh,.bang td .lt.minh:hover{background:var(--c);color:#fff}
+  .lt.minh :is(i,.tgv,.doi){color:#fff}
+  .goc .bang{opacity:.65}
 
   /* ---------- Modal ---------- */
   .mbg{position:fixed;inset:0;background:rgba(15,23,42,.35);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
@@ -155,27 +163,80 @@
   .modal td:first-child{color:var(--muted);width:110px}
   .modal .x{float:right;border:0;background:var(--soft);border-radius:8px;width:30px;height:30px;font-size:16px;cursor:pointer}
 
-  .legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12.5px;color:var(--muted);margin:2px 0 12px}
-  .legend .sw{display:inline-block;width:22px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:6px;border-left:3px solid}
-  footer{color:var(--muted);font-size:12px;margin-top:20px;text-align:center}
+  footer{color:var(--muted);font-size:12.5px;margin-top:40px}
   .err{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;padding:16px;border-radius:10px}
 
-  @media (max-width: 900px){
-    .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .stats .stat.wide{grid-column:1/-1}
+  @media (max-width: 1020px){
+    .wrap{padding:12px 16px 40px}
+    header{margin-bottom:20px}
+    header .spacer{display:none}
+    .weeknav{flex:1 1 100%}
+    .weeknav select{flex:0 1 auto;min-width:0}
+    .next{padding-left:14px;margin-bottom:22px}
+    .next h2{font-size:22px}
+    /* lịch tuần xếp dọc: ngày nghỉ chỉ còn một dòng mỏng */
+    .tkb{display:block}
+    .buoi{display:none}
+    .ngay{display:block;border-left:0;border-bottom:1px solid var(--line);padding:0 0 12px}
+    .ngay>h3{padding:13px 0 8px;font-size:17px}
+    .ngay>h3 span{display:inline;font-size:14px;margin-left:6px}
+    .ngay.nay>h3{padding:9px 12px;margin:0 0 10px;border-radius:0 0 9px 9px}
+    .o{padding:0;border:0;container-type:normal}
+    .ngay.gon>h3{padding:9px 0;margin:0;font-size:14.5px;font-weight:500;color:var(--muted);display:flex;align-items:center}
+    .ngay.gon{padding:0}
+    .ngay.gon .xem{display:block;margin-left:auto}
+    .ngay.gon:not(.mo) .o{display:none}
+    .ngay.gon.mo{padding-bottom:12px}
+    .o:empty{display:none}
+    .o+.o:not(:empty){margin-top:8px}
+    .ngay.nghi{display:flex;align-items:center;padding:0;font-size:14px}
+    .ngay.nghi>h3{flex:1;padding:9px 0;margin:0;font-size:14.5px}
+    .ngay.nghi.nay>h3{padding:9px 12px;border-radius:0}
+    .ngay.nghi .o:not(:has(.nghitxt)){display:none}
+    .ngay.nghi.nay{background:var(--ink)}
+    .ngay.nghi.nay .nghitxt{color:#fff;padding-right:12px}
+    .khoi header{padding:9px 6px 9px 12px}
+    .khoi header b{font-size:16px}
+    .khoi header span,.di,.ca .noi small{font-size:13px}
+    .khoi header a{width:42px;height:42px}
+    .ca{grid-template-columns:48px 66px minmax(0,1fr);padding:9px 12px;gap:0 12px}
+    .ca .gio,.ca .noi{font-size:15px}
+    .ca .gio i{font-size:13px}
+    .ca .lop{font-size:16px;min-width:60px}
+    .tong th:nth-child(n+4),.tong td:nth-child(n+4){padding-right:0}
+    /* bảng toàn trường → danh sách theo giờ */
+    .bang,.bang tbody,.bang tr,.bang td,.bang tbody th{display:block;width:auto}
+    .bang thead{display:none}
+    .bang tbody th{padding:16px 0 6px;font-size:16px}
+    .bang tbody th span{display:inline;margin-left:8px;font-size:13px}
+    .bang td{height:auto;padding:0;border:0}
+    .bang td:empty{display:none}
+    .bang td .lt{display:grid;grid-template-columns:52px 74px minmax(0,1fr);gap:0 8px;padding:8px 10px;align-items:baseline;font-size:14px}
+    .lt .ph{display:block;color:var(--muted);font-size:13px;grid-column:1;grid-row:1}
+    .lt.minh .ph{color:#fff}
+    .lt .tenlop{grid-column:2;grid-row:1}
+    .lt .ai{grid-column:3}
   }
-  @media (max-width: 760px){
-    .wrap{padding:14px 12px 40px}
-    .gridwrap{display:none}
-    .agenda{display:block}
-    .route{grid-template-columns:1fr}
-    .route .meta{grid-column:1}
-    .sbar{grid-template-columns:96px 1fr 80px}
+  @media (max-width: 620px){
+    .chonng button{padding:8px 4px 9px 7px}
+    .chonng b{font-size:14px}
+    .chonng b i{display:block;margin:0;font-size:12.5px}
+    .chonng u{display:none}
+    .tong table{font-size:13px}
+    .tong th,.tong td{padding-right:6px}
+    .tong thead th{font-size:12px;vertical-align:bottom}
+  }
+  @media (max-width: 350px){
+    .weeknav select{font-size:15.5px}
+    .tabs button{padding:7px 9px}
+    .cloudbtn{padding:9px 10px}
+    .tong tbody th{white-space:normal}
+    .ca{grid-template-columns:44px 60px minmax(0,1fr)}
   }
   @media print{
-    .weeknav,.tabs,.schoolchips{display:none}
-    body{background:#fff}
-    .card,.stat{break-inside:avoid}
+    header,.next,.pending,footer{display:none}
+    .khoi,.ngay{break-inside:avoid}
+    *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
   }
 
   /* ---------- Nhập từ ảnh ---------- */
@@ -185,7 +246,7 @@
   .btn.primary:hover{filter:brightness(1.1)}
   .btn.sm{padding:5px 10px;font-size:12.5px;border-radius:8px}
   .btn:disabled{opacity:.5;cursor:default}
-  .pending{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:10px;padding:10px 14px;margin:-4px 0 16px;font-size:13px}
+  .pending{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:10px;padding:10px 14px;margin:-8px 0 22px;font-size:13px}
   .pending[hidden]{display:none}
   .pending b{color:#78350f}
   .pending .sp{flex:1}
@@ -321,28 +382,25 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="title">
-      <h1>Lịch dạy IC3</h1>
-      <p id="subtitle"></p>
+    <h1 class="an">Lịch dạy IC3</h1>
+    <div class="weeknav">
+      <button id="prevW" title="Tuần trước" aria-label="Tuần trước">‹</button>
+      <select id="weekSel" aria-label="Chọn tuần"></select>
+      <button id="nextW" title="Tuần sau" aria-label="Tuần sau">›</button>
+      <button id="thisW" hidden>Về tuần này</button>
     </div>
     <div class="spacer"></div>
-    <div class="weeknav">
-      <button id="prevW" title="Tuần trước">‹</button>
-      <select id="weekSel"></select>
-      <button id="nextW" title="Tuần sau">›</button>
-      <button id="thisW">Tuần này</button>
-    </div>
     <div class="tabs">
       <button data-tab="me" class="on">Lịch của tui</button>
       <button data-tab="school">Toàn trường</button>
     </div>
-    <button class="btn primary" id="openImp">＋ Nhập lịch từ ảnh</button>
+    <button class="btn" id="openImp">＋ Nhập lịch từ ảnh</button>
     <button class="btn cloudbtn" id="cloudBtn" title="Đồng bộ lịch qua cloud (Supabase)">☁ Đăng nhập</button>
   </header>
   <div id="pending" class="pending" hidden></div>
 
   <main id="app"></main>
-  <footer>Dữ liệu lấy từ <span id="dataSrc"><code>lich_data.js</code></span> · Có mặt trước giờ dạy tối thiểu 15 phút theo quy định.</footer>
+  <footer>Dữ liệu lấy từ <span id="dataSrc"><code>lich_data.js</code></span>. Giờ có mặt tính sớm 15 phút theo quy định.</footer>
 </div>
 
 <div class="mbg" id="mbg"><div class="modal" id="modal"></div></div>
@@ -416,7 +474,7 @@
   const sel = document.getElementById('weekSel');
   rebuild();
 
-  const today = new Date(); const todayIso = iso(today);
+  let today = new Date(), todayIso = iso(today);      // tính lại mỗi lần vẽ (trang để mở qua đêm)
   function defaultWeek(){
     let i = weeks.findIndex(w => todayIso>=w.start && todayIso<=(w.end||iso(addDays(parseD(w.start),6))));
     if(i<0) i = weeks.findIndex(w => w.start > todayIso);
@@ -425,7 +483,7 @@
   }
   let wi = defaultWeek();
   let tab = store.get('lich_tab') || 'me';
-  let selSchool = store.get('lich_school') || null;
+  let selSchool = store.get('lich_school') || null, selDay = null;
 
   /* ---------- week nav ---------- */
   sel.onchange = ()=>{ wi=+sel.value; render(); };
@@ -441,17 +499,17 @@
   function openSession(w, id){
     const s = w.sessions[id], S = sc(s.s), dt = parseD(s.d);
     const notes = w.notes.filter(n=>n.s===s.s && n.d===s.d);
-    const roleTxt = s.role==='GV' ? 'Bạn dạy chính' : s.role==='TG' ? 'Bạn trợ giảng' : '—';
+    const roleTxt = s.role==='GV' ? 'Bạn dạy chính' : s.role==='TG' ? 'Bạn trợ giảng' : 'Không dạy ca này';
     modal.innerHTML = `<button class="x" onclick="document.getElementById('mbg').classList.remove('on')">×</button>
       <h3>Lớp ${esc(s.lop)}</h3>
-      <div class="sch" style="color:${S.color}">${esc(S.full)}</div>
+      <div class="sch" style="color:${deep(S.color)}">${esc(S.full)}</div>
       <table>
         <tr><td>Ngày</td><td>${thu(dt)}, ${ddmm(dt)}/${dt.getFullYear()}</td></tr>
-        <tr><td>Giờ</td><td>${s.t[0]} – ${s.t[1]} · Tiết ${s.tiet.join(', ')}<br><small style="color:var(--muted)">Có mặt trước ${hhmm(s.start-15)}</small></td></tr>
+        <tr><td>Giờ</td><td>${s.t[0]} – ${s.t[1]}, tiết ${s.tiet.join(', ')}<br><small style="color:var(--muted)">Có mặt trước ${hhmm(s.start-15)}</small></td></tr>
         <tr><td>Môn</td><td>${esc(s.mon)}</td></tr>
         <tr><td>Phòng máy</td><td>${esc(s.pm)}</td></tr>
         <tr><td>Giáo viên</td><td>${esc(s.gv)||'<i style="color:var(--muted)">chưa phân công</i>'}</td></tr>
-        <tr><td>Trợ giảng</td><td>${s.tg.length? s.tg.map(esc).join('<br>') : '—'}</td></tr>
+        <tr><td>Trợ giảng</td><td>${s.tg.length? s.tg.map(esc).join('<br>') : 'Không có'}</td></tr>
         <tr><td>Vai trò của bạn</td><td>${roleTxt}</td></tr>
         ${s.dc?'<tr><td>Trạng thái</td><td style="color:var(--red);font-weight:600">Lịch có điều chỉnh</td></tr>':''}
         ${notes.length?`<tr><td>Ghi chú</td><td>${notes.map(n=>`<span style="${n.cancel?'color:var(--red);font-weight:600':''}">${esc(n.text)}</span>`).join('<br>')}</td></tr>`:''}
@@ -467,15 +525,29 @@
     const hasSun = w.sessions.some(s=>s.d===iso(days[6]));
     return hasSun ? days : days.slice(0,6);
   }
+  const BUOI = [['Sáng',0,720],['Chiều',720,1080],['Tối',1080,1440]];
+  const buoiOf = s => s.start<720 ? 0 : s.start<1080 ? 1 : 2;
+  // gộp các ca liền nhau cùng buổi, cùng trường (ca bị nghỉ tách riêng) thành một khối
   function stintsOf(list){
     const out=[];
     list.forEach(s=>{
-      const last=out[out.length-1];
-      if(last && last.s===s.s){ last.items.push(s); last.end=Math.max(last.end,s.end); }
-      else out.push({s:s.s, start:s.start, end:s.end, items:[s]});
+      const last=out[out.length-1], b=buoiOf(s);
+      if(last && last.s===s.s && last.b===b && last.cancel===!!s.cancel){ last.items.push(s); last.end=Math.max(last.end,s.end); }
+      else out.push({s:s.s, b, cancel:!!s.cancel, start:s.start, end:s.end, items:[s]});
     });
     return out;
   }
+  // màu trường đủ đậm để chữ trắng đọc rõ (tương phản ≥ 4,5)
+  const DEEP={};
+  function deep(hex){
+    if(DEEP[hex]) return DEEP[hex]; const n=parseInt(hex.slice(1),16); let c=[n>>16&255,n>>8&255,n&255];
+    const L=c=>{ const f=c.map(v=>{ v/=255; return v<=.03928?v/12.92:((v+.055)/1.055)**2.4; }); return .2126*f[0]+.7152*f[1]+.0722*f[2]; };
+    while(1.05/(L(c)+.05)<4.6) c=c.map(v=>v*.95);
+    return DEEP[hex]='rgb('+c.map(Math.round).join(',')+')';
+  }
+  const mau = S => `--c:${deep(S.color)};--t:${tint(S.color,.1)}`;
+  const PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
+  const dayDiff = (a,b) => Math.round((parseD(b)-parseD(a))/864e5);
   function gapLevel(free){
     if(free<0) return ['conflict','Không kịp'];
     if(free<30) return ['tight','Rất gấp'];
@@ -484,221 +556,127 @@
   }
 
   /* ---------- MY VIEW ---------- */
+  // câu trên cùng: buổi kế tiếp (hoặc đang dạy) trong tuần đang xem
+  function nextHTML(mine, w){
+    const now = today.getHours()*60+today.getMinutes(), end = iso(addDays(parseD(w.start),6));
+    if(end<todayIso) return '';
+    const L = mine.filter(s=>s.d>todayIso || (s.d===todayIso && s.end>now)).sort((a,b)=>a.d.localeCompare(b.d)||a.start-b.start), s=L[0];
+    if(!s) return w.start<=todayIso && mine.length ? '<section class="next"><div><h2>Bạn đã dạy xong lịch tuần này</h2></div></section>' : '';
+    const S=sc(s.s), n=dayDiff(todayIso,s.d), dt=parseD(s.d), when = n===0?'Hôm nay':n===1?'Ngày mai':`${thu(dt)}, ${ddmm(dt)}`;
+    const vai = s.role==='GV'?'dạy chính':'trợ giảng', ca = x=>`lớp ${esc(x.lop)}, ${esc(x.pm)}`;
+    const before = mine.filter(x=>x.d===s.d && x.start<s.start).sort((a,b)=>b.start-a.start)[0];
+    const arrive = !before || before.s!==s.s || buoiOf(before)!==buoiOf(s);
+    const going = s.d===todayIso && s.start<=now, nx = L[1] && L[1].d===s.d ? L[1] : null;
+    let h, p;
+    if(going){ h=`Đang dạy lớp ${esc(s.lop)}, ${esc(s.pm)}, tới ${s.t[1]}`; p = nx ? `Tiếp theo ${nx.t[0]}: ${ca(nx)}${nx.s!==s.s?' tại '+esc(sc(nx.s).name):''}.` : 'Đây là ca cuối trong ngày.'; }
+    else if(arrive){ h=`${when} có mặt lúc ${hhmm(s.start-15)} tại ${esc(S.name)}`; p=`Ca đầu ${s.t[0]}: ${ca(s)}, ${vai}.${n>1?` Còn ${n} ngày nữa.`:''}${S.addr?`<br>${esc(S.addr)}`:''}`; }
+    else { h=`${s.t[0]} vào lớp ${esc(s.lop)}, ${esc(s.pm)}`; p=`${esc(S.name)}, ${vai}, tới ${s.t[1]}.`; }
+    return `<section class="next" style="${mau(S)}"><div><h2>${h}</h2><p>${p}</p></div>${arrive && !going && S.addr?`<a class="btn" href="${mapQ(S.addr)}" target="_blank" rel="noopener">Mở bản đồ</a>`:''}</section>`;
+  }
   function renderMe(w){
     const days = weekDays(w);
-    const mineAll = w.sessions.filter(s=>s.role);
+    const mineAll = w.sessions.filter(s=>s.role).sort((a,b)=>a.start-b.start||a.end-b.end);
     const mine = mineAll.filter(s=>!s.cancel);
-    let h = '';
+    if(!mineAll.length) return `<div class="trong"><b>Tuần này bạn không có tiết nào</b>Xem lịch của các thầy cô khác ở mục Toàn trường.</div>`;
+    const now = today.getHours()*60+today.getMinutes(), warns=[];
+    const used = [0,1,2].filter(b=>mineAll.some(s=>buoiOf(s)===b));
+    const busy = days.map(d=>mineAll.some(s=>s.d===iso(d)));
 
-    // stats
-    const tiet = mine.reduce((a,s)=>a+s.tiet.length,0);
-    const mins = mine.reduce((a,s)=>a+(s.end-s.start),0);
-    const gvT = mine.filter(s=>s.role==='GV').reduce((a,s)=>a+s.tiet.length,0);
-    const tgT = tiet-gvT;
-    const dayset = new Set(mine.map(s=>s.d));
-    const bySchool = {};
-    mine.forEach(s=>{ const o=bySchool[s.s]||(bySchool[s.s]={t:0,m:0,c:0}); o.t+=s.tiet.length; o.m+=s.end-s.start; o.c++; });
-    const maxT = Math.max(1,...Object.values(bySchool).map(o=>o.t));
-    let switches = 0;
-    days.forEach(d=>{ const l=mine.filter(s=>s.d===iso(d)).sort((a,b)=>a.start-b.start); switches += Math.max(0, stintsOf(l).length-1); });
-
-    h += `<div class="stats">
-      <div class="stat"><div class="k">Tổng số tiết</div><div class="v">${tiet}<span>tiết</span></div><div class="sub">${mine.length} ca dạy</div></div>
-      <div class="stat"><div class="k">Thời gian đứng lớp</div><div class="v">${Math.floor(mins/60)}<span>giờ</span>${mins%60?` ${mins%60}<span>phút</span>`:''}</div><div class="sub">trung bình ${dayset.size?dur(Math.round(mins/dayset.size)):'0 phút'}/ngày</div></div>
-      <div class="stat"><div class="k">Dạy chính · Trợ giảng</div><div class="v">${gvT}<span>·</span> ${tgT}</div>
-        <div class="rolebar"><i style="width:${tiet?gvT/tiet*100:0}%;background:var(--ink)"></i><i style="width:${tiet?tgT/tiet*100:0}%;background:#9ca3af"></i></div></div>
-      <div class="stat"><div class="k">Ngày đi dạy</div><div class="v">${dayset.size}<span>ngày</span></div><div class="sub">${Object.keys(bySchool).length} trường · ${switches} lần chuyển trường</div></div>
-      <div class="stat wide"><div class="k">Theo trường</div><div class="sbars">
-        ${Object.keys(bySchool).length ? Object.entries(bySchool).sort((a,b)=>b[1].t-a[1].t).map(([id,o])=>{const S=sc(id); return `<div class="sbar"><div><span class="dot" style="background:${S.color}"></span>${esc(S.name.replace(/^(THCS|TH)\s+/,''))}</div><div class="track"><i style="width:${o.t/maxT*100}%;background:${S.color}"></i></div><div class="n">${o.t} tiết · ${durS(o.m)}</div></div>`;}).join('') : '<div class="sub">Tuần này bạn không có lịch.</div>'}
-      </div></div>
-    </div>`;
-
-    // travel / route
-    let routes = '', nWarn = 0, nSwitch = 0;
-    days.forEach(d=>{
-      const di = iso(d);
-      const list = mine.filter(s=>s.d===di).sort((a,b)=>a.start-b.start||a.end-b.end);
-      if(!list.length) return;
-      const st = stintsOf(list);
-      // overlaps
-      const overlaps=[];
-      for(let i=0;i<list.length;i++) for(let j=i+1;j<list.length;j++){
-        if(list[j].start < list[i].end) overlaps.push([list[i],list[j]]);
-      }
-      let chain = '';
-      st.forEach((x,k)=>{
-        const S=sc(x.s);
-        const tiets = x.items.reduce((a,s)=>a+s.tiet.length,0);
-        if(k>0){
-          const p = st[k-1], P = sc(p.s);
-          const gap = x.start - p.end, free = gap - 15;
-          const [cls,txt] = gapLevel(free);
-          nSwitch++; if(cls!=='ok') nWarn++;
-          chain += `<span class="arrow">→</span><span class="gap ${cls}" title="Kết thúc ${hhmm(p.end)}, phải có mặt ${hhmm(x.start-15)}">${free<0?'Thiếu '+dur(-free):'Còn '+dur(free)} · ${txt} · <a href="${mapDir(P.addr,S.addr)}" target="_blank" rel="noopener">Chỉ đường</a></span><span class="arrow">→</span>`;
+    let g = `<div class="tkb" style="grid-template-columns:58px ${busy.map(b=>b?'minmax(140px,1fr)':'minmax(74px,.34fr)').join(' ')};grid-template-rows:auto ${used.map(()=>'auto').join(' ')}">`;
+    used.forEach((b,i)=>{ g+=`<div class="buoi ${i?'':'dau'}" style="grid-row:${i+2}">${BUOI[b][0]}</div>`; });
+    days.forEach((d,i)=>{
+      const di=iso(d), list=mineAll.filter(s=>s.d===di);
+      g += `<section class="ngay ${di===todayIso?'nay':''} ${di<todayIso?'qua':''} ${list.length?'':'nghi'} ${di<todayIso && list.length && iso(days[days.length-1])>=todayIso?'gon':''}" style="grid-column:${i+2}"><h3>${thu(d)}<span>${ddmm(d)}${di===todayIso?', hôm nay':''}</span>${di<todayIso && list.length?`<button class="xem" onclick="const m=this.closest('.ngay').classList.toggle('mo');this.textContent=m?'Thu lại':'Xem lại ${list.length} ca'">Xem lại ${list.length} ca</button>`:''}</h3>`;
+      const act=list.filter(s=>!s.cancel), hit=[];
+      act.forEach((a,x)=>act.slice(x+1).forEach(b=>{ if(b.start<a.end) hit.push([a,b]); }));
+      hit.forEach(([a,b])=>warns.push(`${thu(d)} trùng giờ: lớp ${esc(a.lop)} (${esc(sc(a.s).name)}, ${a.t[0]}–${a.t[1]}) và lớp ${esc(b.lop)} (${esc(sc(b.s).name)}, ${b.t[0]}–${b.t[1]})`));
+      const blocks=[...stintsOf(act), ...stintsOf(list.filter(s=>s.cancel))]; let prev=null;
+      const html=blocks.map(x=>{
+        const S=sc(x.s), notes=w.notes.filter(n=>n.s===x.s && n.d===di);
+        if(x.cancel) return `<div class="khoi huy" style="${mau(S)}"><b>${esc(S.name)} nghỉ</b>${notes.filter(n=>n.cancel).map(n=>esc(n.text)).join(', ')}<br>Không dạy ${x.items.map(s=>`<button data-id="${s.id}">${esc(s.lop)}</button>`).join(', ')}</div>`;
+        let t='';
+        if(prev && prev.s!==x.s){
+          const P=sc(prev.s), free=x.start-prev.end-15, [cls]=gapLevel(free);
+          t=`<div class="di ${cls}">${free<0?`Thiếu ${dur(free)}, không kịp sang trường`:free<30?`Chỉ còn ${dur(free)} để sang trường`:`Có ${dur(free)} để sang trường`}${P.addr&&S.addr?`. <a href="${mapDir(P.addr,S.addr)}" target="_blank" rel="noopener">Chỉ đường</a>`:''}</div>`;
+          if(free<30 && x.start>=prev.end) warns.push(`${thu(d)} ${free<0?'không kịp':`chỉ có ${dur(free)} để`} đi từ ${esc(P.name)} (xong ${hhmm(prev.end)}) sang ${esc(S.name)} (có mặt ${hhmm(x.start-15)})`);
         }
-        chain += `<span class="stint" style="background:${tint(S.color,.08)};border-color:${tint(S.color,.35)}"><b style="color:${S.color}">${esc(S.name)}</b> <span class="tm">${hhmm(x.start)}–${hhmm(x.end)} · ${tiets} tiết</span></span>`;
+        prev=x;
+        return t+`<div class="khoi" style="${mau(S)}"><header><b>${esc(S.name)}</b><span>Có mặt ${hhmm(x.start-15)}</span>${S.addr?`<a href="${mapQ(S.addr)}" target="_blank" rel="noopener" title="${esc(S.addr)}" aria-label="Mở bản đồ tới ${esc(S.name)}">${PIN}</a>`:''}</header>
+          ${notes.filter(n=>!n.cancel).map(n=>`<div class="gc">${esc(n.text)}</div>`).join('')}
+          ${x.items.map(s=>{ const on=di===todayIso && s.start<=now && s.end>now;
+            return `<button class="ca ${s.role==='GV'?'gv':'tg'} ${on?'dang':''}" data-id="${s.id}"><span class="gio">${s.t[0]}<i>${s.t[1]}</i></span><span class="lop">${esc(s.lop)}</span><span class="noi">${esc([s.pm,lvl(s.mon)].filter(Boolean).join(', '))}<small>${s.role==='GV'?'Dạy chính':'Trợ giảng'}</small>${on?'<em style="color:var(--c)">Đang dạy</em>':''}${s.dc?'<em>Có điều chỉnh</em>':''}</span></button>`; }).join('')}</div>`;
       });
-      const first = st[0], F = sc(first.s);
-      const lastEnd = Math.max(...list.map(s=>s.end));
-      routes += `<div class="route">
-        <div class="day"><b>${thu(d)}</b><span>${ddmm(d)}</span></div>
-        <div><div class="chain">${chain}</div>
-          <div class="meta">Có mặt lúc <b>${hhmm(first.start-15)}</b> tại ${esc(F.name)} (<a href="${mapQ(F.addr)}" target="_blank" rel="noopener">${esc(F.addr)}</a>) · Xong lúc <b>${hhmm(lastEnd)}</b></div>
-          ${overlaps.map(([a,b])=>`<div class="alert">⚠ Trùng giờ: lớp ${esc(a.lop)} (${esc(sc(a.s).name)}, ${a.t[0]}–${a.t[1]}) và lớp ${esc(b.lop)} (${esc(sc(b.s).name)}, ${b.t[0]}–${b.t[1]})</div>`).join('')}
-        </div></div>`;
-      if(overlaps.length) nWarn += overlaps.length;
-    });
-    if(routes){
-      const sum = nSwitch===0 ? 'Mỗi ngày chỉ dạy ở một trường — không phải di chuyển giữa các trường.'
-        : `Tuần này có ${nSwitch} lần chuyển trường` + (nWarn ? `, <b style="color:#be123c">${nWarn} chỗ cần chú ý</b>.` : ', thời gian di chuyển đều thoải mái.');
-      h += `<div class="card"><h2>Lộ trình & cảnh báo di chuyển <small>tính cả 15 phút có mặt sớm</small></h2><div class="summary">${sum}</div>${routes}</div>`;
-    }
-
-    // grid
-    let minS = 7*60, maxE = 17*60;
-    mineAll.forEach(s=>{ minS=Math.min(minS,Math.floor(s.start/60)*60); maxE=Math.max(maxE,Math.ceil(s.end/60)*60); });
-    const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour'))||64;
-    const px = m => (m-minS)/60*H;
-    const height = px(maxE);
-    const cols = days.length;
-    let g = `<div class="grid" style="grid-template-columns:54px repeat(${cols},minmax(0,1fr))"><div class="gh"></div>`;
-    days.forEach(d=>{
-      const di=iso(d);
-      const schoolsToday = new Set(mineAll.filter(s=>s.d===di).map(s=>s.s));
-      const notes = w.notes.filter(n=>n.d===di && schoolsToday.has(n.s));
-      g += `<div class="gh ${di===todayIso?'today':''}"><b>${thu(d)}</b><span>${ddmm(d)}</span>
-        ${notes.length?`<div class="notes">${notes.map(n=>`<span class="chip ${n.cancel?'red':''}">${esc(sc(n.s).name.replace(/^(THCS|TH)\s+/,''))}: ${esc(n.text)}</span>`).join('')}</div>`:''}</div>`;
-    });
-    g += `<div class="times" style="height:${height}px">`;
-    for(let m=minS+60;m<maxE;m+=60) g += `<div style="top:${px(m)}px">${hhmm(m)}</div>`;
-    g += `</div>`;
-    days.forEach(d=>{
-      const di=iso(d);
-      const list = mineAll.filter(s=>s.d===di).sort((a,b)=>a.start-b.start);
-      let c = `<div class="col ${di===todayIso?'today':''}" style="height:${height}px">`;
-      for(let m=minS+30;m<maxE;m+=30) c += `<div class="hl ${m%60?'half':''}" style="top:${px(m)}px"></div>`;
-      if(!list.length) c += `<div class="empty">Nghỉ</div>`;
-      // lanes within clusters
-      const clusters=[]; let cur=null;
-      list.forEach(s=>{ if(cur && s.start<cur.end){cur.items.push(s);cur.end=Math.max(cur.end,s.end);} else {cur={end:s.end,items:[s]};clusters.push(cur);} });
-      clusters.forEach(cl=>{
-        const lanes=[];
-        cl.items.forEach(s=>{ let k=lanes.findIndex(e=>e<=s.start); if(k<0){k=lanes.length;lanes.push(0);} lanes[k]=s.end; s._lane=k; });
-        const n=lanes.length;
-        cl.items.forEach(s=>{
-          const S=sc(s.s), top=px(s.start), hgt=Math.max(px(s.end)-top-2,22);
-          c += `<div class="blk ${s.role==='TG'?'tg':''} ${s.cancel?'cancel':''}" data-id="${s.id}"
-            style="top:${top}px;height:${hgt}px;left:calc(${s._lane/n*100}% + 3px);width:calc(${100/n}% - 6px);background-color:${tint(S.color,.14)};border-color:${S.color};color:#111"
-            title="${esc(S.name)} · ${esc(s.lop)} · ${s.t[0]}–${s.t[1]}">
-            <div class="l1"><span>${esc(s.lop)}${s.dc?'<span class="dc"></span>':''}</span><span class="role" style="color:${S.color}">${s.role==='GV'?'GV':'TG'}</span></div>
-            <div class="l2">${s.t[0]}–${s.t[1]} · ${esc(s.pm)}</div>
-            ${hgt>58?`<div class="l3">${esc(S.name)} · ${esc(lvl(s.mon))}</div>`:''}
-          </div>`;
-        });
-      });
-      if(di===todayIso){ const nm=today.getHours()*60+today.getMinutes(); if(nm>=minS&&nm<=maxE) c+=`<div class="nowline" style="top:${px(nm)}px"></div>`; }
-      c += `</div>`;
-      g += c;
+      used.forEach((b,k)=>{ g+=`<div class="o">${list.length ? blocks.map((x,n)=>x.b===b?html[n]:'').join('') : k?'':'<div class="nghitxt">Nghỉ</div>'}</div>`; });
+      g += `</section>`;
     });
     g += `</div>`;
 
-    // agenda
-    let ag = '';
-    days.forEach(d=>{
-      const di=iso(d);
-      const list = mineAll.filter(s=>s.d===di).sort((a,b)=>a.start-b.start);
-      if(!list.length) return;
-      ag += `<div class="aday"><h3>${thu(d)} <span>${ddmm(d)}</span></h3>` + list.map(s=>{const S=sc(s.s); return `
-        <div class="aitem ${s.cancel?'cancel':''}" data-id="${s.id}" style="background:${tint(S.color,.08)};border-color:${S.color}">
-          <div class="t">${s.t[0]}–${s.t[1]}</div>
-          <div class="d"><b>${esc(s.lop)}</b> · ${s.role==='GV'?'Dạy chính':'Trợ giảng'} · ${esc(s.pm)}${s.dc?' <span class="dc"></span>':''}<br><span style="color:${S.color};font-weight:600">${esc(S.name)}</span> · ${esc(lvl(s.mon))}</div>
-        </div>`;}).join('') + `</div>`;
-    });
-
-    const used = [...new Set(mineAll.map(s=>s.s))];
-    h += `<div class="card"><h2>Lịch tuần của bạn <small>bấm vào ô để xem chi tiết</small></h2>
-      <div class="legend">
-        ${used.map(id=>`<span><span class="dot" style="background:${sc(id).color}"></span>${esc(sc(id).name)}</span>`).join('')}
-        <span><span class="sw" style="background:#e5e7eb;border-color:#374151"></span>Dạy chính (GV)</span>
-        <span><span class="sw" style="background:repeating-linear-gradient(135deg,#fff 0 4px,#e5e7eb 4px 8px);border-color:#374151"></span>Trợ giảng (TG)</span>
-        <span><span class="dc" style="margin:0 6px 0 0"></span>Lịch có điều chỉnh</span>
-      </div>
-      <div class="gridwrap">${mineAll.length?g:'<div class="sub" style="color:var(--muted)">Tuần này bạn không có tiết nào.</div>'}</div>
-      <div class="agenda">${ag||'<div style="color:var(--muted)">Tuần này bạn không có tiết nào.</div>'}</div>
-    </div>`;
-    return h;
+    // tổng kết: một bảng nhỏ thay cho các ô số
+    const by={}; mine.forEach(s=>{ const o=by[s.s]||(by[s.s]={t:0,m:0,gv:0,tg:0}); o.t+=s.tiet.length; o.m+=s.end-s.start; o[s.role==='GV'?'gv':'tg']+=s.tiet.length; });
+    const R=Object.entries(by).sort((a,b)=>b[1].t-a[1].t), sum=k=>R.reduce((a,[,o])=>a+o[k],0), nd=new Set(mine.map(s=>s.d)).size;
+    const row=o=>`<td>${o.t}</td><td>${Math.floor(o.m/60)} giờ${o.m%60?' '+String(o.m%60).padStart(2,'0'):''}</td><td>${o.gv||'–'}</td><td>${o.tg||'–'}</td>`;
+    const tong = R.length ? `<section class="tong"><h2>Cả tuần dạy ${sum('t')} tiết trong ${nd} ngày</h2><table><thead><tr><th>Trường</th><th>Số tiết</th><th>Đứng lớp</th><th>Dạy chính</th><th>Trợ giảng</th></tr></thead>
+      <tbody>${R.map(([id,o])=>`<tr><th style="${mau(sc(id))}"><span class="mau"></span>${esc(sc(id).name)}</th>${row(o)}</tr>`).join('')}</tbody>
+      ${R.length>1?`<tfoot><tr><th>Tổng</th>${row({t:sum('t'),m:sum('m'),gv:sum('gv'),tg:sum('tg')})}</tr></tfoot>`:''}</table></section>` : '';
+    return nextHTML(mine,w) + (warns.length?`<div class="warnbox" role="alert">${warns.map(x=>`<div>${x}</div>`).join('')}</div>`:'') + g + tong;
   }
 
   /* ---------- SCHOOL VIEW ---------- */
+  // bảng một ngày: hàng = giờ bắt đầu, cột = phòng; ca dài hơn thì kéo xuống nhiều hàng
+  function dayTable(list){
+    const rooms=[...new Set(list.map(s=>s.pm))].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
+    const starts=[...new Set(list.map(s=>s.start))].sort((a,b)=>a-b);
+    const mode=a=>{ const c={}; a.forEach(x=>c[x]=(c[x]||0)+1); return Object.entries(c).sort((x,y)=>y[1]-x[1]||x[0].localeCompare(y[0]))[0][0]; };
+    const skip={}; let h=`<table class="bang" style="max-width:${96+rooms.length*300}px"><thead><tr><th>Giờ</th>${rooms.map(r=>`<th>${esc(r)}</th>`).join('')}</tr></thead><tbody>`;
+    starts.forEach((st,i)=>{
+      const here=list.filter(s=>s.start===st), end=mode(here.map(s=>s.t[1])), tiet=mode(here.map(s=>s.tiet.join(', ')));
+      h+=`<tr><th>${hhmm(st)}<span>tới ${end}</span><span>Tiết ${tiet}</span></th>`;
+      rooms.forEach(r=>{
+        if(skip[r]>i) return;
+        const L=here.filter(s=>s.pm===r); if(!L.length){ h+='<td></td>'; return; }
+        const last=Math.max(...L.map(s=>s.end)); let k=i+1; while(k<starts.length && starts[k]<last && !list.some(s=>s.pm===r && s.start===starts[k])) k++;
+        skip[r]=k;
+        h+=`<td${k-i>1?` rowspan="${k-i}"`:''}>${L.map(s=>`<button class="lt ${s.role&&!s.cancel?'minh':''}" data-id="${s.id}"><span class="ph">${esc(r)}</span><span class="tenlop"><b>${esc(s.lop)}</b><i>${esc(lvl(s.mon))}</i></span><span class="ai">${s.gv?esc(s.gv):'<span class="tgv">Chưa phân công</span>'}${s.tg.length?`<span class="tgv">Trợ giảng: ${esc(s.tg.join(', '))}</span>`:''}${s.t[1]!==end?`<span class="tgv">Tới ${s.t[1]}</span>`:''}${s.dc?'<span class="doi">Có điều chỉnh</span>':''}</span></button>`).join('')}</td>`;
+      });
+      h+='</tr>';
+    });
+    return h+'</tbody></table>';
+  }
   function renderSchool(w){
     const cnt = id => w.sessions.filter(s=>s.s===id).length;
     const ids = [...new Set(w.sessions.map(s=>s.s))].sort((a,b)=>cnt(b)-cnt(a));
-    if(!ids.length) return '<div class="card">Tuần này chưa có dữ liệu.</div>';
+    if(!ids.length) return '<div class="trong"><b>Tuần này chưa có lịch trường nào</b>Bấm Nhập lịch từ ảnh để thêm.</div>';
     if(!ids.includes(selSchool)) selSchool = ids[0];
-    const S = sc(selSchool);
-    let h = `<div class="schoolchips">${ids.map(id=>{const X=sc(id); const n=w.sessions.filter(s=>s.s===id).length;
-      return `<button data-school="${id}" class="${id===selSchool?'on':''}" style="${id===selSchool?`background:${X.color};border-color:${X.color}`:`color:${X.color}`}">${esc(X.name)} <span style="opacity:.7">· ${n}</span></button>`;}).join('')}</div>`;
-
-    const all = w.sessions.filter(s=>s.s===selSchool);
-    const active = all.filter(s=>!s.cancel);
-    const mineHere = all.filter(s=>s.role && !s.cancel).length;
-    h += `<div class="card"><div class="shead"><h2 style="color:${S.color}">${esc(S.full)}</h2>
-      <span class="addr">${esc(S.addr)} · <a href="${mapQ(S.addr)}" target="_blank" rel="noopener">Bản đồ</a></span></div>
-      <div class="summary" style="margin:0">${all.length} ca trong tuần · ${active.length} ca diễn ra · ${all.length-active.length} ca nghỉ · bạn có <b>${mineHere}</b> ca ở trường này</div>
-      <div class="legend" style="margin-top:10px"><span><span class="sw" style="background:#fff;border:2px solid #111"></span>Ca có bạn</span><span><span class="sw" style="background:#fff;border:1px dashed #9ca3af"></span>Chưa phân công GV</span><span><span class="dc" style="margin:0 6px 0 0"></span>Lịch có điều chỉnh</span></div>`;
-
-    weekDays(w).forEach(d=>{
-      const di = iso(d);
-      const list = all.filter(s=>s.d===di);
-      if(!list.length) return;
-      const notes = w.notes.filter(n=>n.s===selSchool && n.d===di);
-      const rooms = [...new Set(list.map(s=>s.pm))].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
-      const t0 = Math.floor(Math.min(...list.map(s=>s.start))/30)*30;
-      const t1 = Math.ceil(Math.max(...list.map(s=>s.end))/30)*30;
-      const avail = Math.max(300, app.clientWidth - 36 - 66 - 26);
-      const PXM = Math.max(2.4, avail/(t1-t0)); // px per minute
-      const W = (t1-t0)*PXM;
-      const mineN = list.filter(s=>s.role).length;
-      h += `<div class="sday"><h3>${thu(d)} · ${ddmm(d)} <span class="cnt">${list.length} ca · ${rooms.length} phòng${mineN?` · <b style="color:var(--ink)">bạn ${mineN} ca</b>`:''}</span></h3>
-        ${notes.map(n=>`<div class="banner ${n.cancel?'red':'info'}">${esc(n.text)}</div>`).join('')}
-        <div class="tl"><div class="tlin" style="width:${W+64}px">
-        <div class="tlaxis" style="width:${W}px">${(()=>{let a='';for(let m=t0;m<=t1;m+=30)a+=`<div style="left:${(m-t0)*PXM}px">${hhmm(m)}</div>`;return a;})()}</div>`;
-      rooms.forEach(r=>{
-        h += `<div class="tlrow"><div class="tlroom">${esc(r)}</div><div class="tltrack" style="width:${W}px">`;
-        for(let m=t0;m<=t1;m+=30) h += `<div class="vl" style="left:${(m-t0)*PXM}px"></div>`;
-        list.filter(s=>s.pm===r).forEach(s=>{
-          const left=(s.start-t0)*PXM, wd=(s.end-s.start)*PXM-3;
-          const gvTxt = s.gv ? s.gv : 'Chưa phân công';
-          h += `<div class="sb ${s.role?'mine':''} ${s.cancel?'cancel':''} ${s.gv?'':'unassigned'}" data-id="${s.id}"
-            style="left:${left}px;width:${wd}px;background:${tint(S.color,s.role?.22:.09)};border-color:${tint(S.color,.45)}"
-            title="${esc(s.lop)} · ${s.t[0]}–${s.t[1]} · ${esc(gvTxt)}${s.tg.length?' · TG: '+esc(s.tg.join(', ')):''}">
-            <b>${esc(s.lop)}</b>${s.dc?'<span class="dc"></span>':''} <span style="opacity:.7">${esc(lvl(s.mon))}</span>
-            <div class="g">${esc(gvTxt)}</div>
-            ${s.tg.length?`<div class="g">TG: ${esc(s.tg.join(', '))}</div>`:''}
-          </div>`;
-        });
-        h += `</div></div>`;
-      });
-      h += `</div></div></div>`;
-    });
-    h += `</div>`;
-    return h;
+    const S = sc(selSchool), all = w.sessions.filter(s=>s.s===selSchool), days = weekDays(w).filter(d=>all.some(s=>s.d===iso(d))).map(iso);
+    const live = d => all.filter(s=>s.d===d && !s.cancel);
+    // ngày mở sẵn: hôm nay → ngày tới mà bạn dạy → ngày tới có học → ngày đầu
+    if(!days.includes(selDay)) selDay = days.find(d=>d===todayIso && live(d).length) || days.find(d=>d>=todayIso && live(d).some(s=>s.role)) || days.find(d=>d>=todayIso && live(d).length) || days.find(d=>live(d).length) || days[0];
+    const list = all.filter(s=>s.d===selDay).sort((a,b)=>a.start-b.start), notes = w.notes.filter(n=>n.s===selSchool && n.d===selDay), off = !live(selDay).length;
+    const nm = all.filter(s=>s.role && !s.cancel).length;
+    return `<div class="chontr">${ids.map(id=>`<button data-school="${id}" class="${id===selSchool?'on':''}" aria-pressed="${id===selSchool}" style="${mau(sc(id))}">${esc(sc(id).name)}</button>`).join('')}</div>
+      <section class="tr" style="${mau(S)}"><h2>${esc(S.full)}</h2><p>${S.addr?`${esc(S.addr)}. <a href="${mapQ(S.addr)}" target="_blank" rel="noopener">Mở bản đồ</a>`:''}</p>
+      <div class="chonng">${days.map(d=>{ const dt=parseD(d), L=live(d), m=L.filter(s=>s.role).length;
+        return `<button data-day="${d}" class="${d===selDay?'on':''}" aria-pressed="${d===selDay}"><b>${thu(dt)}<i>${ddmm(dt)}</i></b><span class="${m?'ban':''}">${!L.length?'Nghỉ':m?`<u>Bạn dạy </u>${m} ca`:`${L.length} ca`}</span></button>`; }).join('')}</div>
+      ${notes.map(n=>`<div class="bao ${n.cancel?'huy':''}">${esc(n.text)}${n.cancel&&off?`<small>${list.length} ca trong lịch gốc không diễn ra.</small>`:''}</div>`).join('')}
+      ${off?`<details class="goc"><summary>Xem lịch gốc của ngày này</summary>${dayTable(list)}</details>`:dayTable(list)}
+      ${nm?'':'<p style="margin-top:16px">Tuần này bạn không có ca nào ở trường này.</p>'}</section>`;
   }
 
   /* ---------- render ---------- */
   function render(){
-    if(!weeks.length){ app.innerHTML='<div class="card">Chưa có lịch. Bấm <b>Nhập lịch từ ảnh</b> để thêm tuần đầu tiên.</div>'; document.dispatchEvent(new Event('lich:render')); return; }
+    today = new Date(); todayIso = iso(today);
+    if(!weeks.length){ app.innerHTML='<div class="trong"><b>Chưa có lịch</b>Bấm Nhập lịch từ ảnh để thêm tuần đầu tiên.</div>'; document.dispatchEvent(new Event('lich:render')); return; }
     wi = Math.max(0, Math.min(wi, weeks.length-1));
     const w = weeks[wi];
     sel.value = wi;
     document.getElementById('prevW').disabled = wi===0;
     document.getElementById('nextW').disabled = wi===weeks.length-1;
     document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===tab));
-    const a=parseD(w.start), b=addDays(a,6);
-    document.getElementById('subtitle').textContent = `${L.me} · Tuần ${ddmm(a)} – ${ddmm(b)}/${b.getFullYear()}`;
+    document.getElementById('thisW').hidden = wi===defaultWeek();
     app.innerHTML = tab==='me' ? renderMe(w) : renderSchool(w);
     app.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openSession(w,+el.dataset.id));
     app.querySelectorAll('[data-school]').forEach(el=>el.onclick=()=>{ selSchool=el.dataset.school; store.set('lich_school',selSchool); render(); });
+    app.querySelectorAll('[data-day]').forEach(el=>el.onclick=()=>{ selDay=el.dataset.day; render(); const b=app.querySelector('.chonng .on'); if(b) b.focus({preventScroll:true}); });
     document.dispatchEvent(new Event('lich:render'));
   }
   window.LichApp = {
@@ -709,8 +687,7 @@
   };
   if(!(window.LICH.weeks||[]).length && !loadOverlay().weeks.length) wi=0;
   render();
-  let rt; window.addEventListener('resize', ()=>{ if(tab!=='school') return; clearTimeout(rt); rt=setTimeout(render,200); });
-  setInterval(()=>{ if(tab==='me' && weeks[wi] && iso(new Date())>=weeks[wi].start && !document.querySelector('.imp.on')) render(); }, 5*60*1000);
+  setInterval(()=>{ if(tab==='me' && weeks[wi] && !document.querySelector('.imp.on,.mbg.on') && !(document.activeElement && app.contains(document.activeElement))) render(); }, 60*1000);
 })();
 </script>
 <div class="imp" id="imp">
