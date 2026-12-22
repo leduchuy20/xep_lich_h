@@ -1116,7 +1116,9 @@ self.onmessage = async e => { const m = e.data;
     if(VO.stage!=='on'){ VO.onProg=show; show(); it.canSkip=true; paintStatus(it); }
     try{ await Promise.race([getVO(), new Promise((_,rej)=>{ it._skip=()=>rej(new Error('skip')); })]); }
     finally{ VO.onProg=null; it.canSkip=false; paintStatus(it); }
-    jobs.forEach(j=>j.cv=lineCanvas(G,j.b,s));
+    // nới mép trái 4 px: box bắt đầu ở c.x0+5 nên chữ sát đường kẻ mất nét đầu ("Bùi" → "3ùi"). Nới 5 px thì dính vệt đường kẻ.
+    // CHỈ cho VietOCR: lich3 và ảnh lưu lên cloud giữ cách cắt cũ, vì lich được dạy bằng ảnh cắt như vậy.
+    jobs.forEach(j=>j.cv=lineCanvas(G,{...j.b, x0:j.b.x0-4},s));
     await voRead(jobs, (d,n)=>set(`Đang đọc lại tên, lớp ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
     jobs.forEach(j=>{ const c=j.c; c.vo=c.vo||c.lines.map(()=>null); c.vop=c.vop||c.lines.map(()=>null); c.vo[j.k]=j.vo; c.vop[j.k]=Math.round(j.p*1000)/1000; });
     return jobs.length;
