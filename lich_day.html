@@ -697,6 +697,7 @@
       Có thể đưa nhiều ảnh cùng lúc — mỗi ảnh là lịch một trường.
     </label>
     <div class="imp-tip">Lần đầu dùng cần có Internet để tải bộ đọc chữ tiếng Việt (vài MB). Ảnh được xử lý ngay trên máy bạn, không gửi đi đâu. Rê chuột vào ô màu để xem lý do; bấm vào một dòng để thấy vị trí trên ảnh.</div>
+    <div class="imp-tip" id="voTip" hidden></div>
     <div id="impList"></div>
     <div class="imp-foot">
       <span class="msg" id="impMsg"></span>
@@ -750,7 +751,15 @@
     lineWorkers: 0,       // 0 = tự chọn theo số nhân CPU (tối đa 4)
     // model mới do notebook Colab v8 tự đưa lên (cách A): bucket công khai lich-model trên Supabase,
     // <modelBase>/latest.json = {model:'lich4', …} → đọc <modelBase>/lich4.traineddata.gz; lỗi / không có → dùng lineModel ở trên
-    modelBase: 'https://hglyynenhefikddsxgsl.supabase.co/storage/v1/object/public/lich-model'
+    modelBase: 'https://hglyynenhefikddsxgsl.supabase.co/storage/v1/object/public/lich-model',
+    // B4: VietOCR (vgg_transformer, ONNX fp16) đọc lại cột tên gv/tg — chỉ trên máy tính, trang chạy qua http(s).
+    // Model ở Hugging Face, lưu Cache Storage theo URL (dùng chung với vietocr_thu.html). Đổi model → đổi thư mục/URL, đừng ghi đè file cũ.
+    voBase: 'https://huggingface.co/le-dhuy/xep-lich-ocr/resolve/main/vietocr/',
+    voOrt: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/',
+    voCache: 'vietocr-onnx-v1',
+    voWorkers: 0,         // 0 = tự chọn theo số nhân + RAM (1–3)
+    voAll: false,         // true = đọc lại mọi ô tên (để đo); false = chỉ ô lich3 chưa ra đúng y một tên đã biết
+    voStall: 30000        // tải model mà quá chừng này ms không nhận thêm byte nào → bỏ, dùng lich3
   }, window.OCR_CONFIG || {});
   const LINE_FIELDS = ['date','tiet','mon','pm','lop','gv','tg'];   // các cột model fine-tune đã học
   // cột nào dùng model nào + giới hạn ký tự (whitelist)
@@ -879,6 +888,212 @@
         j.text=(d.text||'').normalize('NFC').replace(/\s+/g,' ').trim(); j.conf=d.confidence; done++; onProg && onProg(done, jobs.length); }
     }));
   }
+
+  /* ---------- VietOCR đọc lại cột tên (B4) ----------
+     Tải 2 file ONNX (~78 MB, lần đầu) → 1–3 Web Worker, mỗi cái 1 phiên onnxruntime-web 1 luồng (không cần COOP/COEP).
+     Mọi lỗi (mất mạng, HF hỏng, thiếu RAM, treo) → ô tên giữ kết quả lich3 như trước. */
+  const PHONE = (()=>{ const n=navigator, u=n.userAgent||'';
+    return !!(n.userAgentData && n.userAgentData.mobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(u) || (/Macintosh/.test(u) && n.maxTouchPoints>1); })();
+  const VOK='lich_vietocr';   // localStorage: '0' = người dùng tắt
+  const voCan = () => !PHONE && !!CFG.voBase && /^https?:$/.test(location.protocol) && !!window.Worker;
+  const voOn = () => { if(!voCan()) return false; try{ return localStorage.getItem(VOK)!=='0'; }catch(e){ return true; } };
+  const VO = {p:null, ws:[], vocab:null, got:0, total:78e6, stage:'', err:'', errAt:0, onProg:null, idle:0};
+  // chạy trong worker: chỉ dùng biến toàn cục của worker, không đụng gì ở ngoài
+  const VO_SRC = () => `
+const FP16 = 10, FP32 = 1;
+let H2F = null;
+function h2fTable() {
+  if (H2F) return H2F;
+  H2F = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) {
+    const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+    H2F[h] = e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15);
+  }
+  return H2F;
+}
+function rdVar(b, p) { let x = 0, k = 1, c; do { c = b[p.i++]; x += (c & 127) * k; k *= 128; } while (c & 128); return x; }
+function encVar(n) { const a = []; while (n > 127) { a.push((n % 128) | 128); n = Math.floor(n / 128); } a.push(n); return a; }
+function fields(b, s, e) {
+  const out = [], p = { i: s };
+  while (p.i < e) {
+    const st = p.i, key = rdVar(b, p), f = Math.floor(key / 8), wt = key & 7; let v = null, vs = p.i, ve;
+    if (wt === 0) { v = rdVar(b, p); ve = p.i; }
+    else if (wt === 1) { p.i += 8; ve = p.i; }
+    else if (wt === 5) { p.i += 4; ve = p.i; }
+    else if (wt === 2) { const n = rdVar(b, p); vs = p.i; p.i += n; ve = p.i; }
+    else throw new Error('protobuf: wire type ' + wt);
+    out.push({ f, wt, st, vs, ve, v, end: p.i });
+  }
+  return out;
+}
+class Out { constructor() { this.parts = []; this.len = 0; }
+  raw(u) { this.parts.push(u); this.len += u.length; }
+  bytes(a) { this.raw(Uint8Array.from(a)); }
+  varField(f, n) { this.bytes([...encVar(f * 8), ...encVar(n)]); }
+  sub(f, o) { this.bytes([...encVar(f * 8 + 2), ...encVar(o.len)]); for (const u of o.parts) this.raw(u); }
+  join() { const r = new Uint8Array(this.len); let o = 0; for (const u of this.parts) { r.set(u, o); o += u.length; } return r; } }
+const copy = (b, fl, o) => o.raw(b.subarray(fl.st, fl.end));
+const STAT = { tensors: 0, values: 0, casts: 0, types: 0 };
+function rwTensor(b, s, e) {
+  const F = fields(b, s, e), dt = F.find(x => x.f === 2 && x.wt === 0);
+  const o = new Out();
+  if (!dt || dt.v !== FP16) { o.raw(b.subarray(s, e)); return o; }
+  const T = h2fTable(); STAT.tensors++;
+  let ints = [];
+  for (const x of F) {
+    if (x.f === 2 && x.wt === 0) o.varField(2, FP32);
+    else if (x.f === 9 && x.wt === 2) {                               // raw_data: uint16 LE
+      const n = (x.ve - x.vs) >> 1, dst = new Float32Array(n);
+      const dv = new DataView(b.buffer, b.byteOffset + x.vs, x.ve - x.vs);
+      for (let i = 0; i < n; i++) dst[i] = T[dv.getUint16(2 * i, true)];
+      STAT.values += n;
+      const u = new Uint8Array(dst.buffer); o.bytes([...encVar(9 * 8 + 2), ...encVar(u.length)]); o.raw(u);
+    }
+    else if (x.f === 5) {                                              // int32_data (fp16 cất trong int32)
+      if (x.wt === 2) { const p = { i: x.vs }; while (p.i < x.ve) ints.push(rdVar(b, p)); } else ints.push(x.v);
+    }
+    else copy(b, x, o);
+  }
+  if (ints.length) {                                                   // → float_data (trường 4, packed)
+    const dst = Float32Array.from(ints, v => T[v & 0xffff]); STAT.values += dst.length;
+    const u = new Uint8Array(dst.buffer); o.bytes([...encVar(4 * 8 + 2), ...encVar(u.length)]); o.raw(u);
+  }
+  return o;
+}
+function rwTensorType(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 1 && x.wt === 0 && x.v === FP16) { o.varField(1, FP32); STAT.types++; } else copy(b, x, o); } return o; }
+function rwType(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 1 && x.wt === 2) o.sub(1, rwTensorType(b, x.vs, x.ve)); else copy(b, x, o); } return o; }
+function rwValueInfo(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 2 && x.wt === 2) o.sub(2, rwType(b, x.vs, x.ve)); else copy(b, x, o); } return o; }
+const td = new TextDecoder();
+function rwAttr(b, s, e) {
+  const F = fields(b, s, e), nm = F.find(x => x.f === 1 && x.wt === 2), name = nm ? td.decode(b.subarray(nm.vs, nm.ve)) : '';
+  const o = new Out();
+  for (const x of F) {
+    if (x.f === 3 && x.wt === 0 && name === 'to' && x.v === FP16) { o.varField(3, FP32); STAT.casts++; }
+    else if ((x.f === 5 || x.f === 10) && x.wt === 2) o.sub(x.f, rwTensor(b, x.vs, x.ve));
+    else if ((x.f === 6 || x.f === 11) && x.wt === 2) o.sub(x.f, rwGraph(b, x.vs, x.ve));
+    else copy(b, x, o);
+  }
+  return o;
+}
+function rwNode(b, s, e) { const o = new Out(); for (const x of fields(b, s, e)) { if (x.f === 5 && x.wt === 2) o.sub(5, rwAttr(b, x.vs, x.ve)); else copy(b, x, o); } return o; }
+function rwGraph(b, s, e) {
+  const o = new Out();
+  for (const x of fields(b, s, e)) {
+    if (x.wt !== 2) { copy(b, x, o); continue; }
+    if (x.f === 1) o.sub(1, rwNode(b, x.vs, x.ve));
+    else if (x.f === 5) o.sub(5, rwTensor(b, x.vs, x.ve));
+    else if (x.f === 11 || x.f === 12 || x.f === 13) o.sub(x.f, rwValueInfo(b, x.vs, x.ve));
+    else copy(b, x, o);
+  }
+  return o;
+}
+function fp16to32(model) {
+  const o = new Out();
+  for (const x of fields(model, 0, model.length)) { if (x.f === 7 && x.wt === 2) o.sub(7, rwGraph(model, x.vs, x.ve)); else copy(model, x, o); }
+  return o.join();
+}
+let O, se, sd;
+async function init(m){
+  importScripts(m.ort + 'ort.wasm.min.js'); O = self.ort;
+  O.env.wasm.wasmPaths = m.ort; O.env.wasm.numThreads = 1;
+  const o = {executionProviders:['wasm'], graphOptimizationLevel:'all'};
+  se = await O.InferenceSession.create(fp16to32(new Uint8Array(m.enc)), o); m.enc = null;
+  sd = await O.InferenceSession.create(fp16to32(new Uint8Array(m.dec)), o); m.dec = null;
+}
+async function line(m){
+  const r = await se.run({img: new O.Tensor('float32', m.x, [1,3,32,m.w])}), mem = r[se.outputNames[0]], ids = [1]; let pmin = 1;
+  for(let s=0; s<=128; s++){
+    const o = await sd.run({tgt: new O.Tensor('int64', BigInt64Array.from(ids, BigInt), [ids.length,1]), memory: mem}), p = o[sd.outputNames[0]].data;
+    let k = 0; for(let i=1; i<p.length; i++) if(p[i]>p[k]) k = i;
+    if(p[k]<pmin) pmin = p[k];
+    ids.push(k); if(k===2) break;
+  }
+  return {ids, p: pmin};
+}
+self.onmessage = async e => { const m = e.data;
+  try{ postMessage({id:m.id, ok: m.t==='init' ? (await init(m), true) : await line(m)}); }
+  catch(x){ postMessage({id:m.id, err: String(x && x.message || x)}); } };`;
+  function voWorker(){
+    const url=URL.createObjectURL(new Blob([VO_SRC()],{type:'text/javascript'})), w=new Worker(url), wait=new Map(); let seq=0;
+    const fail=e=>{ wait.forEach(q=>q.rej(new Error(e))); wait.clear(); };
+    w.onmessage=e=>{ const q=wait.get(e.data.id); if(!q) return; wait.delete(e.data.id); e.data.err ? q.rej(new Error(e.data.err)) : q.res(e.data.ok); };
+    w.onerror=e=>{ e.preventDefault && e.preventDefault(); fail(e.message||'worker lỗi'); };
+    return { ask(m, tr, ms){ return new Promise((res,rej)=>{ const id=++seq, tm=setTimeout(()=>{ wait.delete(id); rej(new Error('VietOCR không trả lời')); }, ms);
+               wait.set(id,{res:v=>{ clearTimeout(tm); res(v); }, rej:x=>{ clearTimeout(tm); rej(x); }}); w.postMessage({...m, id}, tr||[]); }); },
+             end(){ fail('đã dừng'); w.terminate(); URL.revokeObjectURL(url); } };
+  }
+  async function voFetch(name){
+    const url=CFG.voBase+name; let cache=null; try{ cache=await caches.open(CFG.voCache); }catch(e){}
+    const hit = cache && await cache.match(url).catch(()=>null);
+    if(hit){ const b=await hit.arrayBuffer(); VO.got+=b.byteLength; return b; }
+    const ctl=new AbortController(); let tm; const beat=()=>{ clearTimeout(tm); tm=setTimeout(()=>ctl.abort(), CFG.voStall); };
+    try{
+      beat(); const r=await fetch(url,{mode:'cors', signal:ctl.signal}); if(!r.ok) throw new Error('HTTP '+r.status+' khi tải '+name);
+      const total=+r.headers.get('content-length')||0, rd=r.body.getReader(), parts=[]; let n=0;
+      for(;;){ const {done,value}=await rd.read(); if(done) break; beat(); parts.push(value); n+=value.length; VO.got+=value.length; VO.onProg && VO.onProg(); }
+      if(total && !r.headers.get('content-encoding') && n!==total) throw new Error('Tải '+name+' bị thiếu');
+      const blob=new Blob(parts);
+      if(cache) await cache.put(url, new Response(blob,{headers:{'content-type':'application/octet-stream'}})).catch(()=>{});   // hết chỗ thì thôi, lần sau tải lại
+      return await blob.arrayBuffer();
+    }catch(e){ throw e.name==='AbortError' ? new Error('Tải '+name+' bị đứng quá '+Math.round(CFG.voStall/1000)+' giây') : e; }
+    finally{ clearTimeout(tm); }
+  }
+  function getVO(){
+    clearTimeout(VO.idle);
+    if(VO.p) return VO.p;
+    if(VO.err && Date.now()-VO.errAt<60000) return Promise.reject(new Error(VO.err));   // vừa lỗi: ảnh kế tiếp khỏi chờ lại
+    VO.got=0; VO.err=''; VO.stage='tai';
+    const run=(async()=>{
+      try{
+        VO.vocab=JSON.parse(new TextDecoder().decode(await voFetch('vocab.json')));
+        const enc=await voFetch('encoder.onnx'), dec=await voFetch('decoder.onnx');
+        VO.stage='nap'; VO.onProg && VO.onProg();
+        const cores=navigator.hardwareConcurrency||4, mem=navigator.deviceMemory||4;
+        const n=CFG.voWorkers || (mem>=8 && cores>=12 ? 3 : mem>=8 && cores>=6 ? 2 : 1);
+        const mk=async()=>{ const w=voWorker(); try{ const e=enc.slice(0), d=dec.slice(0); await w.ask({t:'init', ort:CFG.voOrt, enc:e, dec:d}, [e,d], 90000); VO.ws.push(w); }catch(x){ w.end(); throw x; } };
+        try{ await mk(); }
+        catch(x){ if(/protobuf|wire type|INVALID|failed to load model|deserialize/i.test(x.message)) try{ await caches.delete(CFG.voCache); }catch(e){} throw x; }   // file đã lưu bị hỏng → lần sau tải lại
+        await Promise.allSettled(Array.from({length:n-1}, mk));                         // thiếu RAM cho worker thêm → chạy với số đã có
+        VO.stage='on';
+      }catch(e){ VO.err=(e&&e.message)||String(e); VO.errAt=Date.now(); VO.stage='loi'; voEnd(); throw e; }
+    })();
+    VO.p=run; run.catch(()=>{}); return run;
+  }
+  function voEnd(){ VO.ws.forEach(w=>w.end()); VO.ws=[]; VO.p=null; if(VO.stage==='on') VO.stage=''; }
+  // ảnh dòng (lineCanvas) → tensor, y như vietocr process_image: cao 32, rộng làm tròn lên bội 10, 32–512
+  function voPrep(cv){
+    const w=Math.min(512, Math.max(32, Math.ceil(Math.floor(32*cv.width/cv.height)/10)*10)), c=document.createElement('canvas'); c.width=w; c.height=32;
+    const g=c.getContext('2d',{willReadFrequently:true}); g.fillStyle='#fff'; g.fillRect(0,0,w,32); g.imageSmoothingQuality='high'; g.drawImage(cv,0,0,w,32);
+    const d=g.getImageData(0,0,w,32).data, n=w*32, x=new Float32Array(3*n);
+    for(let i=0;i<n;i++){ x[i]=d[4*i]/255; x[n+i]=d[4*i+1]/255; x[2*n+i]=d[4*i+2]/255; }
+    return {x,w};
+  }
+  async function voRead(jobs, onProg){
+    let next=0, done=0;
+    try{
+      await Promise.all(VO.ws.map(async w=>{ while(next<jobs.length){ const j=jobs[next++], {x,w:wd}=voPrep(j.cv), r=await w.ask({t:'line', x, w:wd}, [x.buffer], 30000);
+        const e=r.ids.indexOf(2); j.vo=r.ids.slice(1, e<0?undefined:e).map(i=>VO.vocab[i]||'').join('').normalize('NFC').replace(/\s+/g,' ').trim(); j.p=r.p;
+        done++; onProg && onProg(done, jobs.length); } }));
+    }catch(e){ VO.err=(e&&e.message)||String(e); VO.errAt=Date.now(); voEnd(); throw e; }
+  }
+  const mb = n => Math.round(n/1e6);
+  // đọc lại ô gv/tg của 1 ảnh; ghi c.vo[k] (chữ) + c.vop[k] (xác suất ký tự thấp nhất). Trả về số dòng đã đọc
+  async function voNames(it, cells, G, s, set){
+    const K=knowledge(), known=new Set(K.names.map(n=>n.normalize('NFC'))), jobs=[], seen=new Set();
+    ['gv','tg'].forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c);
+      const sure=t=>!CFG.voAll && known.has(cleanName(t));
+      if(f==='gv' && sure(c.lines.join(' '))) return;
+      c.boxes.forEach((b,k)=>{ if(!/[a-zA-ZÀ-ỹ]/.test(c.lines[k]||'') || (f==='tg' && sure(c.lines[k]))) return; jobs.push({c,k,b}); }); }));
+    if(!jobs.length) return 0;
+    const show=()=>set(VO.stage==='tai' ? `Đang tải bộ đọc tên VietOCR… ${Math.min(mb(VO.got),mb(VO.total))}/${mb(VO.total)} MB (chỉ lần đầu)` : 'Đang khởi động bộ đọc tên VietOCR…', 95);
+    if(VO.stage!=='on'){ VO.onProg=show; show(); it.canSkip=true; paintStatus(it); }
+    try{ await Promise.race([getVO(), new Promise((_,rej)=>{ it._skip=()=>rej(new Error('skip')); })]); }
+    finally{ VO.onProg=null; it.canSkip=false; paintStatus(it); }
+    jobs.forEach(j=>j.cv=lineCanvas(G,j.b,s));
+    await voRead(jobs, (d,n)=>set(`Đang đọc lại tên ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
+    jobs.forEach(j=>{ const c=j.c; c.vo=c.vo||c.lines.map(()=>null); c.vop=c.vop||c.lines.map(()=>null); c.vo[j.k]=j.vo; c.vop[j.k]=Math.round(j.p*1000)/1000; });
+    return jobs.length;
+  }
   function wordsOf(data){
     if(data.words && data.words.length) return data.words;
     const out=[]; (data.blocks||[]).forEach(b=>(b.paragraphs||[]).forEach(p=>(p.lines||[]).forEach(l=>(l.words||[]).forEach(w=>out.push(w)))));
@@ -993,7 +1208,7 @@
   }
 
   /* ---------- 2. Đọc ảnh ---------- */
-  async function processItem(it){
+  async function processItem(it, opt={}){
     const set = (txt, p) => { it.status=txt; if(p!==undefined) it.prog=p; paintStatus(it); };
     set('Đang mở ảnh…', 2); it._t0=Date.now();
     const img = await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('Không mở được ảnh.')); im.src=it.url; });
@@ -1057,17 +1272,24 @@
         it.lineModel = LINE.model;
       }catch(e){ console.warn('Không dùng được model đọc dòng → đọc bằng vie/eng như cũ:', e); }
     }
+    // B4: cột tên đọc lại bằng VietOCR (chỉ dòng lich3 chưa ra đúng y một tên đã biết)
+    it.voN=0; it.voNote='';
+    if(opt.vo!==false && voOn()){
+      try{ it.voN=await voNames(it, cells, G, s, set); }
+      catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên đọc bằng lich3';
+        else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên đọc bằng lich3'; console.warn('VietOCR:', e); } }
+    }
     const redCols=['tiet','mon','pm','lop','gv','tg'].filter(f=>idx[f]!==undefined).map(f=>G.cols[idx[f]]);
     const reds=bands.map(b=>redCols.reduce((a,c)=>a+redCount(G,b,c),0));
     const redThr = Math.max(25, 0.004*median(bands.map(b=>b.y1-b.y0))*G.W/4);
     set('Đang sửa lỗi…', 97);
-    it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel};
+    it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel, vo:Object.fromEntries(['gv','tg'].map(f=>[f,(cells[f]||[]).map(c=>c&&c.vo||null)]))};
     parse(it, bands, cells, reds.map(r=>r>=redThr), topText);
     it._ctx={G, cells, bands, s};
     it.done=true; it.prog=100; it._tDone=Date.now();
     const nw=it.rows.reduce((a,r)=>a+Object.keys(r.flags).length,0);
     it.status = `Xong · ${it.rows.length} dòng` + (nw?` · ${nw} ô cần kiểm tra`:' · không có ô nào cần kiểm tra')
-      + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'');
+      + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'') + (it.voN?` + VietOCR (${it.voN} dòng tên)`:'') + (it.voNote?` · ${it.voNote}`:'');
   }
 
   /* ---------- 3. Hiểu nội dung ---------- */
@@ -1149,11 +1371,32 @@
       const note=f=>(r._nwNote&&r._nwNote[f] ? ' (OCR đọc: '+r._nwNote[f].join(', ')+')' : '')
         + (r._nwAlt&&r._nwAlt[f] ? ' — đã gộp cách đọc của '+r._nwAlt[f]+' ô cùng tên trong ảnh' : '');
       if(r._nw.gv && (note('gv'))) r.flags.gv='Tên chưa gặp — kiểm tra lại (giáo viên mới?)'+note('gv');
-      if(r._tgW.some(Boolean)){ r.tg=r._tgL.join(', '); r.flags.tg='Tên chưa gặp: '+r._tgL.filter((_,i)=>r._tgW[i]).join(', ')+note('tg'); }
+      if(r._tgW.some(Boolean)){ r.tg=r._tgL.join(', '); r.flags.tg='Tên cần kiểm tra: '+r._tgL.filter((_,i)=>r._tgW[i]).join(', ')+(r._tgN.length?' ('+r._tgN.join('; ')+')':'')+note('tg'); }
     });
   }
+  const cleanName = raw => (raw||'').normalize('NFC').replace(/[|_~*"“”]/g,' ').replace(/\s+/g,' ').trim().replace(/[.,;:!]+$/,'').trim();
+  // B4: chọn giữa lich3 và VietOCR. k = dòng trong ô (trợ giảng), null = cả ô (giáo viên). Hai bộ đọc trái nhau → luôn tô vàng.
+  function pickName(c, k, K){
+    if(!c) return {v:''};
+    const vs=c.vo, L=cleanName(k===null ? c.lines.join(' ') : c.lines[k]), a=fixName(L,K);
+    const V=cleanName(!vs ? '' : k===null ? (vs.some(Boolean) ? c.lines.map((l,i)=>vs[i]||l).join(' ') : '') : vs[k]);
+    if(!V) return a;
+    const b=fixName(V,K); if(!b.v) return a;
+    const okA=a.v && !a.isNew && !a.warn, okB=!b.isNew && !b.warn, two=`lich3 đọc "${L}", VietOCR đọc "${V}"`;
+    if(okB){
+      if(!b.fixed) return okA && a.v!==b.v ? {v:b.v, warn:'Hai bộ đọc ra hai người khác nhau: '+two} : {v:b.v, fixed: L!==b.v ? L+' (VietOCR đọc rõ)' : null};
+      // cả hai đọc y hệt nhau mà vẫn lệch tên đã biết ("Hùng" với "Hưng") → có thể là người khác, không tự sửa
+      if(L===V && L.toLowerCase()!==b.v.toLowerCase()) return {v:V, warn:`Gần giống "${b.v}" nhưng cả hai bộ đọc đều ra "${V}" — người mới?`, isNew:true};
+      if(okA && a.v===b.v) return a;
+      return {v:b.v, warn:'Đoán là "'+b.v+'": '+two+' — kiểm tra'};
+    }
+    if(!b.isNew) return okA ? a : b;                 // thiếu chữ lót
+    if(okA){ const near=x=>1-lev(x.toLowerCase(),L.toLowerCase())/Math.max(x.length,L.length,1);
+      return near(V)>=near(a.v) ? {v:V, warn:`Gần giống "${a.v}" nhưng ${two} — người mới?`, isNew:true} : {v:a.v, warn:two+' — kiểm tra'}; }
+    return {v:V, warn:'Tên chưa gặp — kiểm tra lại (giáo viên mới?)'+(L===V ? ' · hai bộ đọc ra giống nhau' : ' · lich3 đọc: '+L), isNew:true};
+  }
   function fixName(raw, K){
-    const cleaned=(raw||'').replace(/[|_~*"“”]/g,' ').replace(/\s+/g,' ').trim().replace(/[.,;:!]+$/,'').trim();
+    const cleaned=cleanName(raw);
     if(!cleaned || !/[a-zA-ZÀ-ỹ]/.test(cleaned)) return {v:''};
     // so từng chữ: họ/tên lót/tên đều phải gần giống (tránh "Mạnh Tường" → "Mạnh Khang")
     const tokOk = (a,c) => { const ta=key(a).split(' '), tc=key(c).split(' '); if(ta.length!==tc.length) return false;
@@ -1277,15 +1520,15 @@
       }
       r.lop=lop+lopSuffix;
       // giáo viên
-      const g=fixName(txt('gv',bi).replace(/\n/g,' '), K);
+      const g=pickName(cells.gv && cells.gv[bi], null, K);
       r.gv=g.v; if(g.fixed) r.fixed.gv='OCR đọc: '+g.fixed; if(g.warn) r.flags.gv=g.warn; r.kind={}; if(g.isNew) r.kind.gv='newname';
       // trợ giảng (mỗi dòng 1 người)
       const tgs=[], tgFix=[], tgWarn=[];
-      r._nw={gv:!!g.isNew, tg:[]}; r._tgW=[];
-      txt('tg',bi).split('\n').forEach(line=>{ const x=fixName(line,K); if(x.v){ tgs.push(x.v); r._nw.tg.push(!!x.isNew); r._tgW.push(!!x.warn); if(x.fixed) tgFix.push(x.fixed); if(x.warn) tgWarn.push(x.v); } });
+      r._nw={gv:!!g.isNew, tg:[]}; r._tgW=[]; r._tgN=[];
+      ((cells.tg && cells.tg[bi] && cells.tg[bi].lines)||[]).forEach((_,k)=>{ const x=pickName(cells.tg[bi],k,K); if(x.warn && /VietOCR đọc|hai bộ đọc đều/.test(x.warn)) r._tgN.push(x.warn); if(x.v){ tgs.push(x.v); r._nw.tg.push(!!x.isNew); r._tgW.push(!!x.warn); if(x.fixed) tgFix.push(x.fixed); if(x.warn) tgWarn.push(x.v); } });
       r.tg=tgs.join(', '); r._tgL=tgs;
       if(tgFix.length) r.fixed.tg='OCR đọc: '+tgFix.join(', ');
-      if(tgWarn.length){ r.flags.tg='Tên chưa gặp: '+tgWarn.join(', '); r.kind.tg='newname'; }
+      if(tgWarn.length){ r.flags.tg='Tên cần kiểm tra: '+tgWarn.join(', ')+(r._tgN.length?' ('+r._tgN.join('; ')+')':''); r.kind.tg='newname'; }
       r.dc=!!reds[bi];
       ['tiet','mon'].forEach(f=>{ if(f==='mon' && r._monOk) return; if(!r.flags[f] && !r.fixed[f] && conf(f,bi)<50) r.flags[f]='OCR không chắc chắn'; });
       rows.push(r);
@@ -1314,7 +1557,7 @@
       dates.forEach(d=>notes.push({d, text:nice, cancel}));
     });
     // giai đoạn 2: nhớ bản trang đề xuất (trước khi soát) để biết lúc Lưu ô nào người dùng phải sửa
-    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed) }; });
+    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed), vo:Object.fromEntries(['gv','tg'].filter(f=>cells[f] && cells[f][r._bi] && cells[f][r._bi].vo).map(f=>[f, cells[f][r._bi].vo.map((t,i)=>t||cells[f][r._bi].lines[i]).join('\n')])) }; });
     it._orig={rows:rows.slice(), sel:it.school.sel, name:it.school.name, weekStart:it.weekStart};
     it.rows=rows; it.notes=notes;
   }
@@ -1323,10 +1566,20 @@
   const imp=document.getElementById('imp'), list=document.getElementById('impList'), msg=document.getElementById('impMsg');
   const saveBtn=document.getElementById('impSave');
   let items=[], seq=0, busy=false;
-  function openImp(){ imp.classList.add('on'); document.body.style.overflow='hidden'; }
+  function openImp(){ imp.classList.add('on'); document.body.style.overflow='hidden'; paintVoTip(); if(voOn()) getVO().catch(()=>{}); }   // tải sẵn VietOCR trong lúc chọn ảnh
+  function paintVoTip(){
+    const t=document.getElementById('voTip'); t.hidden=!(PHONE || voCan());
+    t.innerHTML = PHONE ? 'Trên điện thoại, tên được đọc bằng bộ đọc nhẹ, kém hơn máy tính: nhớ soát kỹ cột giáo viên và trợ giảng.'
+      : `<label><input type="checkbox" id="voChk" ${voOn()?'checked':''}> Đọc lại tên bằng VietOCR: đúng hơn với giáo viên, trợ giảng mới. Lần đầu tải khoảng 90 MB, sau đó lưu trong trình duyệt.</label>`;
+    const c=document.getElementById('voChk'); if(c) c.onchange=()=>{ try{ localStorage.setItem(VOK, c.checked?'1':'0'); }catch(e){} if(c.checked) getVO().catch(()=>{}); };
+  }
+  // điện thoại chủ yếu để xem lịch: nút nhập ảnh thu xuống cuối trang (dự phòng)
+  if(PHONE){ const b=document.getElementById('openImp'), f=document.querySelector('.wrap footer'); b.className='btn sm'; b.textContent='＋ Nhập lịch từ ảnh (dự phòng)'; b.style.marginTop='12px';
+    const d=document.createElement('div'); d.appendChild(b); f.appendChild(d); }
   function closeImp(force){
     if(!force && items.some(i=>i.done && !i.saved) && !confirm('Bỏ các ảnh đã đọc mà chưa lưu?')) return;
     imp.classList.remove('on'); document.body.style.overflow=''; items=[]; list.innerHTML=''; msg.textContent=''; updSave();
+    clearTimeout(VO.idle); VO.idle=setTimeout(()=>{ if(!busy && VO.stage==='on') voEnd(); }, 120000);   // trả RAM; mở lại thì nạp từ bộ nhớ đệm
   }
   document.getElementById('openImp').onclick=openImp;
   document.getElementById('impClose').onclick=()=>closeImp();
@@ -1346,7 +1599,7 @@
       const it={id:++seq, name:f.name||('Ảnh dán '+seq), url:URL.createObjectURL(f), status:'Đang chờ…', prog:0, rows:[], notes:[]};
       items.push(it);
       const el=document.createElement('div'); el.className='ic'; el.id='ic'+it.id; el.dataset.item=it.id;
-      el.innerHTML=`<div class="ic-top"><span class="fn">${esc(it.name)}</span><span class="st"></span><button class="btn sm" data-act="remove">Bỏ ảnh</button></div><div class="bar"><i style="width:0"></i></div><div class="ic-body-wrap"></div>`;
+      el.innerHTML=`<div class="ic-top"><span class="fn">${esc(it.name)}</span><span class="st"></span><button class="btn sm" data-act="skipvo" hidden title="Không chờ VietOCR, giữ tên do lich3 đọc">Bỏ qua, dùng lich3</button><button class="btn sm" data-act="remove">Bỏ ảnh</button></div><div class="bar"><i style="width:0"></i></div><div class="ic-body-wrap"></div>`;
       list.appendChild(el);
       paintStatus(it);
     });
@@ -1367,6 +1620,7 @@
   function paintStatus(it){
     const el=document.getElementById('ic'+it.id); if(!el) return;
     const st=el.querySelector('.st'); st.textContent=it.status; st.classList.toggle('err',!!it.err);
+    el.querySelector('[data-act="skipvo"]').hidden=!it.canSkip;
     el.querySelector('.bar i').style.width=(it.err?0:it.prog)+'%';
     if(it.done||it.err) el.querySelector('.bar').style.display='none';
   }
@@ -1445,6 +1699,7 @@
     if(b && it){
       const a=b.dataset.act;
       if(a==='remove'){ it.removed=true; document.getElementById('ic'+it.id).remove(); items=items.filter(x=>x!==it); updSave(); return; }
+      if(a==='skipvo'){ if(it._skip) it._skip(); return; }
       if(a==='zoom'){ it.zoom=!it.zoom; const card=document.getElementById('ic'+it.id); card.querySelector('.imgwrap').style.width=(it.zoom?220:100)+'%'; b.textContent=it.zoom?'Thu nhỏ ảnh':'Phóng to ảnh'; return; }
       if(a==='delrow'){ it.rows.splice(+b.closest('tr').dataset.r,1); paintItem(it); return; }
       if(a==='addrow'){ const last=it.rows[it.rows.length-1]||{}; it.rows.push({keep:true,d:last.d||it.weekStart,tiet:'',t0:'',t1:'',mon:last.mon||'',pm:last.pm||'',lop:'',gv:'',tg:'',dc:false,flags:{},fixed:{}}); it.onlyflag=false; paintItem(it); return; }
@@ -1495,6 +1750,7 @@
         const c={bi:r._bi, f, o:r._o.v[f], st}, v = st==='ok' ? soatVal(r,f) : null;
         if(v!==null && v!==c.o) c.v=v;            // v chỉ ghi khi khác o (đỡ tốn chỗ); dòng del/off không có v
         if(r._o.raw[f]!==undefined) c.raw=r._o.raw[f];
+        if(r._o.vo && r._o.vo[f]!==undefined) c.vo=r._o.vo[f];      // VietOCR đọc (B4), chỉ có ở ô được đọc lại
         if(r._o.w.includes(f)) c.w=1;
         if(r._o.x.includes(f)) c.x=1;
         if(v!==null && soatNorm(c.o)!==soatNorm(v)) c.e=1;
@@ -1559,7 +1815,7 @@
         c.boxes.forEach((b,k)=>{ const gt=String(gts[k]||'').trim(); if(!gt) return;
           const raw=String(c.lines[k]||'');
           jobs.push({path:`${it._soatId}/${r._bi}_${f}_${k}.png`, b, row:{soat_id:it._soatId, week_start:it.weekStart, school:it.school.sel,
-            f, bi:r._bi, k, gt, raw, model:it.lineModel||'', sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
+            f, bi:r._bi, k, gt, raw, vo:c.vo && c.vo[k] || null, vop:c.vo && c.vo[k] ? c.vop[k] : null, model:it.lineModel||'', sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
       });
     });
     return jobs.map(j=>({...j, G:X.G, s:X.s}));
@@ -1826,7 +2082,7 @@ ${wk}
     for(let i=0;i<batFiles.length && !batStop;i++){
       const f=batFiles[i], it={id:'b'+i, name:f.name, url:URL.createObjectURL(f), rows:[], notes:[]}, t0=performance.now();
       let status='ok', err='';
-      try{ await processItem(it); }
+      try{ await processItem(it, {vo:false}); }   // chạy cả thư mục: chỉ đo lich3 + luật (VietOCR quá lâu với hàng trăm ảnh)
       catch(e){ status=/Không tìm thấy bảng/.test(e.message||'')?'no_table':'error'; err=e.message||String(e); }
       if(status==='ok' && !it.rows.length) status='no_rows';
       // học tên: tên mới xuất hiện y hệt ≥3 lần trong đợt này → coi là tên đúng cho các ảnh sau
@@ -1894,7 +2150,7 @@ ${wk}
     document.getElementById('dlCell').onclick=()=>dl(csvCells(),'bao_cao_o.csv');
   }
   window.__bat = { get learned(){ return learnedList; }, get res(){ return batRes; }, get cells(){ return batCells; }, get nTrain(){ return nTrain; }, get nReview(){ return nReview; }, get running(){ return batRunning; } };
-  window.__imp = { get items(){ return items; }, exportText, processItem, sim };
+  window.__imp = { get items(){ return items; }, exportText, processItem, sim, pickName, knowledge, VO, voOn, PHONE };
 })();
 </script>
 
@@ -2151,7 +2407,7 @@ ${wk}
     statBusy = false; renderDlg();
   }
   function soatStats(recs){
-    const W = {}, C = {}, P = {}, meta = {truong:0, tuan:0}; let n = 0, e = 0, miss = 0;
+    const W = {}, C = {}, P = {}, meta = {truong:0, tuan:0}, N = {n:0, l:0, rn:0, rl:0, rv:0}, nm = v => String(v==null?'':v).normalize('NFC').split(/[\n,]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean).join(', '); let n = 0, e = 0, miss = 0;
     SF.forEach(f=>C[f] = {n:0, e:0, miss:0, extra:0});
     recs.forEach(R=>{
       const w = W[R.week_start||'?'] = W[R.week_start||'?'] || {img:0, n:0, e:0, miss:0, add:0, del:0, ms:0, msn:0};
@@ -2163,13 +2419,15 @@ ${wk}
         if(c.st!=='ok'){ if(c.f==='d') w.del++; return; }
         const s = C[c.f]; if(!s) return;
         s.n++; w.n++; n++;
+        if((c.f==='gv' || c.f==='tg') && c.raw){ const fin = nm(c.v===undefined ? c.o : c.v), g = t => (c.f==='gv' ? nm(String(t).replace(/\n/g,' ')) : nm(t))===fin;
+          if(fin){ N.n++; if(g(c.raw)) N.l++; if(c.vo!==undefined){ N.rn++; if(g(c.raw)) N.rl++; if(g(c.vo)) N.rv++; } } }
         if(c.e){ s.e++; w.e++; e++;
           if(!c.w){ s.miss++; w.miss++; miss++; }
           if(c.f!=='dc'){ const k = c.f+'\u0001'+(c.o||'')+'\u0001'+(c.v||''); P[k] = (P[k]||0)+1; } }
         else if(c.w) s.extra++;
       });
     });
-    return {W, C, P, meta, n, e, miss, img:recs.length};
+    return {W, C, P, N, meta, n, e, miss, img:recs.length};
   }
   function statsHTML(recs){
     const T = soatStats(recs), code = v => v ? `<code>${esc(v)}</code>` : '<i>(trống)</i>';
@@ -2189,6 +2447,7 @@ ${wk}
       ${pairs.length ? `<table class="st-t"><tr><th>Cột</th><th>Trang đề xuất</th><th>Bạn sửa thành</th><th class="n">Lần</th></tr>
       ${pairs.map(([k,c])=>{ const [f,o,v] = k.split('\u0001'); return `<tr><td>${SFN[f]||esc(f)}</td><td>${code(o)}</td><td>${code(v)}</td><td class="n">${c}</td></tr>`; }).join('')}</table>` : '<div class="cinfo">Chưa có ô nào phải sửa.</div>'}
       <div class="cinfo">"Lọt" = ô bạn phải sửa mà trang không tô vàng — nên về 0. Dòng bỏ = dòng OCR đọc ra mà bạn xoá / bỏ tick.</div>
+      ${T.N.n ? `<h4>Đọc tên: lich3 và VietOCR</h4><div class="cinfo">lich3 tự đọc đúng <b>${T.N.l}</b>/${T.N.n} ô tên (${pct(T.N.l,T.N.n)}).${T.N.rn ? ` Trong <b>${T.N.rn}</b> ô được đọc lại: lich3 đúng ${T.N.rl} (${pct(T.N.rl,T.N.rn)}), VietOCR đúng <b>${T.N.rv}</b> (${pct(T.N.rv,T.N.rn)}).` : ''}</div>` : ''}
       ${dongHTML()}
     </div>`;
   }
