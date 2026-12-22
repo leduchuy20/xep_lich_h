@@ -245,7 +245,7 @@
   .ic-sum .w{color:#a16207;font-weight:600}
   .ic-sum .f{color:#1d4ed8;font-weight:600}
   .rvwrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
-  table.rv{border-collapse:collapse;width:100%;font-size:12.5px;min-width:900px}
+  table.rv{border-collapse:collapse;width:100%;font-size:12.5px;min-width:1010px}
   .rv th{background:var(--soft);font-weight:600;text-align:left;padding:6px 5px;position:sticky;top:0;z-index:1;white-space:nowrap;font-size:12px;color:#374151}
   .rv td{border-top:1px solid var(--line);padding:2px 3px;vertical-align:middle}
   .rv tr.off td{opacity:.4}
@@ -259,6 +259,32 @@
   .rv .del{border:0;background:transparent;color:#9ca3af;cursor:pointer;font-size:15px;padding:2px 6px}
   .rv .del:hover{color:var(--red)}
   .rv td.c{text-align:center}
+  .rv input.chg{box-shadow:inset 3px 0 0 #7c3aed}
+  .rv tr.new td:first-child{box-shadow:inset 3px 0 0 #7c3aed}
+  .nmbox{border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:10px 12px;margin:0 0 12px}
+  .nmbox[hidden]{display:none}
+  .nmhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;margin-bottom:6px}
+  .nmhead b{font-size:13.5px}
+  .nmhead .sp{flex:1}
+  .nmlist{max-height:46vh;overflow:auto}
+  .nm{display:grid;grid-template-columns:minmax(120px,1fr) minmax(150px,1fr) minmax(90px,.8fr) auto;gap:4px 10px;align-items:center;padding:5px 0;border-top:1px solid #fde68a;font-size:12.5px}
+  .nm .pic{background:#fff;border-radius:5px;height:30px;overflow:hidden;display:flex;align-items:center}
+  .nm .pic img{height:30px;max-width:100%;object-fit:contain;object-position:left center}
+  .nm input{font:inherit;font-size:13px;width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;background:#fff;color:var(--ink)}
+  .nm input:focus{border-color:var(--accent);outline:0}
+  .nm .who{color:var(--muted)}
+  .nm .why{grid-column:1/-1;color:#a16207;font-size:12px}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{font:inherit;font-size:12.5px;border:0;background:var(--card);color:var(--ink);padding:5px 10px;cursor:pointer}
+  .seg button+button{border-left:1px solid var(--line)}
+  .seg button.on{background:var(--accent);color:#fff}
+  .pvbox{font-size:12.5px;color:var(--muted);margin:0 0 8px}
+  .pvbox b{color:var(--ink)}
+  .pvbox summary{cursor:pointer;color:#6d28d9;font-weight:600}
+  .pvbox ul{margin:4px 0 0;padding-left:18px}
+  .pvbox li.me{color:var(--red);font-weight:600}
+  .rvnone{padding:14px;font-size:13px;color:var(--muted)}
+  .imp-foot .left{font-size:12.5px;color:#a16207;font-weight:600}
   .notesbox{margin-top:12px}
   .notesbox h4{margin:0 0 6px;font-size:13px}
   .nrow{display:grid;grid-template-columns:140px 1fr auto auto;gap:6px;align-items:center;margin-bottom:5px;font-size:12.5px}
@@ -270,6 +296,10 @@
   @media (max-width: 900px){
     .ic-body{grid-template-columns:1fr}
     .ic-img{position:relative;max-height:45vh;border-right:0;border-bottom:1px solid var(--line)}
+    .nm{grid-template-columns:1fr auto}
+    .nm .pic,.nm .who{grid-column:1/-1}
+    .nm .btn{order:1}
+    .nm .who,.nm .why{order:2}
   }
   .batctl{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
   .batctl .sp{flex:1}
@@ -687,7 +717,7 @@
   <div class="imp-in">
     <div class="imp-head">
       <h2>Nhập lịch từ ảnh</h2>
-      <div class="legend2"><span><i style="background:#fef3c7;border-color:#fcd34d"></i>Cần kiểm tra</span><span><i style="background:#dbeafe;border-color:#bfdbfe"></i>Đã tự sửa</span><span><i style="background:#fee2e2;border-color:#fca5a5"></i>Sai định dạng</span></div>
+      <div class="legend2"><span><i style="background:#fef3c7;border-color:#fcd34d"></i>Cần kiểm tra</span><span><i style="background:#dbeafe;border-color:#bfdbfe"></i>Đã tự sửa</span><span><i style="background:#fee2e2;border-color:#fca5a5"></i>Sai định dạng</span><span><i style="background:#fff;border-color:#e5e7eb;box-shadow:inset 3px 0 0 #7c3aed"></i>Khác bản trước</span></div>
       <button class="btn sm" id="openBat" title="Đọc hàng loạt ảnh để đo độ chính xác và xuất dữ liệu train">Chạy cả thư mục…</button>
       <button class="x" id="impClose" title="Đóng">×</button>
     </div>
@@ -701,6 +731,7 @@
     <div id="impList"></div>
     <div class="imp-foot">
       <span class="msg" id="impMsg"></span>
+      <span class="left" id="impLeft"></span>
       <button class="btn" id="impCancel">Huỷ</button>
       <button class="btn primary" id="impSave" disabled>Lưu vào lịch</button>
     </div>
@@ -791,13 +822,14 @@
     cands.forEach(c=>{ const s=sim(raw,c); if(s>s1){ s2=s1; s1=s; v=c; } else if(s>s2 && c!==v) s2=s; });
     return {v, s:s1, s2};
   }
+  const OKN = new Set();       // tên mới bạn đã bấm "Đúng" ở khung Tên cần xác nhận (B6) → các ảnh sau coi là đã biết
   const LEARNED = new Set();
   const LEARNED_SCH = {};      // trường mới gặp khi chạy cả thư mục   // tên học được khi chạy cả thư mục (xuất hiện ≥3 lần y hệt)
   const median = a => { const b=[...a].sort((x,y)=>x-y); return b.length? b[b.length>>1] : 0; };
   const pad = n => String(n).padStart(2,'0');
 
   function knowledge(){
-    const D = A.DATA, names=new Set([A.me, ...LEARNED]), subj=new Set(), slots={}, classes={};
+    const D = A.DATA, names=new Set([A.me, ...LEARNED, ...OKN]), subj=new Set(), slots={}, classes={};
     D.weeks.forEach(w=>w.sessions.forEach(s=>{
       if(s.gv) names.add(s.gv); (s.tg||[]).forEach(t=>t&&names.add(t)); if(s.mon) subj.add(s.mon);
       const k=s.s+'|'+s.tiet.join(','), v=s.t.join('-'); slots[k]=slots[k]||{}; slots[k][v]=(slots[k][v]||0)+1;
@@ -1315,8 +1347,8 @@ self.onmessage = async e => { const m = e.data;
     parse(it, bands, cells, reds.map(r=>r>=redThr), topText);
     it._ctx={G, cells, bands, s};
     it.done=true; it.prog=100; it._tDone=Date.now();
-    const nw=it.rows.reduce((a,r)=>a+Object.keys(r.flags).length,0);
-    it.status = `Xong · ${it.rows.length} dòng` + (nw?` · ${nw} ô cần kiểm tra`:' · không có ô nào cần kiểm tra')
+    const nw=leftText(leftOf(it));
+    it.status = `Xong · ${it.rows.length} dòng` + (nw?` · cần kiểm tra: ${nw}`:' · không có ô nào cần kiểm tra')
       + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'') + (it.voN?` + VietOCR (${it.voN} dòng)`:'') + (it.voNote?` · ${it.voNote}`:'');
   }
 
@@ -1512,7 +1544,8 @@ self.onmessage = async e => { const m = e.data;
       const monRaw=txt('mon',bi).replace(/\n/g,' ');
       let mon=monRaw.toUpperCase().replace(/\s+/g,' ').replace(/\b[1LI|]C\s*3\b/g,'IC3').replace(/\bG\s*S\s*[6GB]\b/g,'GS6').replace(/L\s*V\s*[LI|!]\b/g,'LV1').replace(/L\s*V\s*(\d)/g,'LV$1').replace(/\bSPAR\w*/g,'SPARK').trim();
       const bm=best(mon,K.subj); r._monOk = bm.s>=0.82;
-      if(bm.s>=0.82){ if(bm.v!==monRaw.trim()) r.fixed.mon='OCR đọc: '+monRaw; mon=bm.v; }
+      if(bm.s>=0.82){ if(bm.v!==monRaw.trim()) r.fixed.mon='OCR đọc: '+monRaw; 
+        const lv=t=>(/LV ?(\d)/.exec(t)||[])[1]||''; if(lv(bm.v)!==lv(mon)){ r._lvNo=true; r.flags.mon='Không đọc được số LV (OCR đọc: '+monRaw+'), đang đoán — kiểm tra'; delete r.fixed.mon; } mon=bm.v; }
       else if(!/^IC3/.test(mon)) r.flags.mon='Môn lạ — kiểm tra';
       r.mon=mon; r._monRaw=monRaw;
       // phòng
@@ -1564,7 +1597,10 @@ self.onmessage = async e => { const m = e.data;
       // trợ giảng (mỗi dòng 1 người)
       const tgs=[], tgFix=[], tgWarn=[];
       r._nw={gv:!!g.isNew, tg:[]}; r._tgW=[]; r._tgN=[];
-      ((cells.tg && cells.tg[bi] && cells.tg[bi].lines)||[]).forEach((_,k)=>{ const x=pickName(cells.tg[bi],k,K); if(x.warn && /VietOCR đọc|hai bộ đọc đều/.test(x.warn)) r._tgN.push(x.warn); if(x.v){ tgs.push(x.v); r._nw.tg.push(!!x.isNew); r._tgW.push(!!x.warn); if(x.fixed) tgFix.push(x.fixed); if(x.warn) tgWarn.push(x.v); } });
+      // B6: từng tên trong dòng {f, k: dòng chữ trong ô (null = cả ô), v, rd: đọc được trước khi gộp, open: chờ xác nhận}
+      const nm=(f,k,x)=>r._nm.push({f, k, v:x.v, rd:x.v, isNew:!!x.isNew, warn:x.warn||'', open:!!x.warn});
+      r._nm=[]; if(g.v) nm('gv',null,g);
+      ((cells.tg && cells.tg[bi] && cells.tg[bi].lines)||[]).forEach((_,k)=>{ const x=pickName(cells.tg[bi],k,K); if(x.warn && /VietOCR đọc|hai bộ đọc đều/.test(x.warn)) r._tgN.push(x.warn); if(x.v){ nm('tg',k,x); tgs.push(x.v); r._nw.tg.push(!!x.isNew); r._tgW.push(!!x.warn); if(x.fixed) tgFix.push(x.fixed); if(x.warn) tgWarn.push(x.v); } });
       r.tg=tgs.join(', '); r._tgL=tgs;
       if(tgFix.length) r.fixed.tg='OCR đọc: '+tgFix.join(', ');
       if(tgWarn.length){ r.flags.tg='Tên cần kiểm tra: '+tgWarn.join(', ')+(r._tgN.length?' ('+r._tgN.join('; ')+')':''); r.kind.tg='newname'; }
@@ -1578,6 +1614,7 @@ self.onmessage = async e => { const m = e.data;
       r._bi=bi;
     });
     mergeNewNames(rows);
+    rows.forEach(r=>{ let i=0; r._nm.forEach(o=>{ o.v = o.f==='gv' ? r.gv : r._tgL[i++]; }); });
     // môn thiếu chữ đầu (vd "GS6 LV2"): ghép theo kiểu môn phổ biến trong ảnh
     const pref={}; rows.forEach(r=>{ const m=/^(IC3.*?)\s*LV\d$/.exec(r.mon); if(m) pref[m[1]]=(pref[m[1]]||0)+1; });
     const topPref=Object.entries(pref).sort((a,b)=>b[1]-a[1])[0];
@@ -1599,11 +1636,95 @@ self.onmessage = async e => { const m = e.data;
       const dates=[...new Set(rows.filter(x=>c.block.includes(x._bi)).map(x=>x.d))].filter(Boolean);
       dates.forEach(d=>notes.push({d, text:nice, cancel}));
     });
+    it.rows=rows; applyPrev(it);      // B6: ô nghi ngờ mà giống hệt bản đã lưu / tuần trước → bỏ tô vàng
     // giai đoạn 2: nhớ bản trang đề xuất (trước khi soát) để biết lúc Lưu ô nào người dùng phải sửa
     rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed), vo:Object.fromEntries(['lop','gv','tg'].filter(f=>cells[f] && cells[f][r._bi] && cells[f][r._bi].vo).map(f=>[f, cells[f][r._bi].vo.map((t,i)=>t||cells[f][r._bi].lines[i]).join('\n')])) }; });
     it._orig={rows:rows.slice(), sel:it.school.sel, name:it.school.name, weekStart:it.weekStart};
-    it.rows=rows; it.notes=notes;
+    it.notes=notes;
   }
+
+  /* ---------- 3b. Giảm soát (B6) ----------
+     a) Khung "Tên cần xác nhận": mỗi tên 1 dòng (kèm ảnh cắt), bấm Đúng / sửa 1 lần → áp dụng cho mọi ô.
+     b) So với bản đã lưu của chính tuần này (ảnh gửi lại), chưa có thì so với tuần gần nhất trước đó (≤ 3 tuần).
+     c) Bảng mặc định chỉ hiện dòng cần xem; lựa chọn nhớ ở lich_soat_xem ('can' | 'toi' | 'het'). */
+  const XEM='lich_soat_xem', PF=['tiet','t0','t1','mon','pm','lop','gv','tg'];
+  const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(d||'');
+  const low = v => soatNorm(v).normalize('NFC').toLowerCase();
+  const same = (f,a,b) => f==='tg' ? low(a).split(', ').sort().join()===low(b).split(', ').sort().join() : low(a)===low(b);
+  const isMine = r => [r.gv, ...(r.tg||'').split(',')].some(x=>key(x)===key(A.me));
+  const sesVal = (x,f) => f==='tiet' ? x.tiet.join(', ') : f==='t0' ? x.t[0] : f==='t1' ? x.t[1] : f==='tg' ? (x.tg||[]).join(', ') : (x[f]||'');
+  const nmOpen = (r,f) => !r.stuck && (r._nm||[]).some(o=>o.f===f && o.open);
+
+  function prevBase(it){
+    const sid=it.school.sel; if(sid==='__new' || !isDay(it.weekStart)) return null;
+    const w=A.DATA.weeks.filter(w=>w.start<=it.weekStart).map(w=>({start:w.start, S:w.sessions.filter(x=>x.s===sid)})).filter(w=>w.S.length).sort((a,b)=>b.start.localeCompare(a.start))[0];
+    const gap = w ? Math.round((parseD(it.weekStart)-parseD(w.start))/864e5) : 99;
+    return gap>21 ? null : {...w, same:gap===0};
+  }
+  function applyPrev(it){
+    // gọi lại khi đổi trường / tuần: trả các ô đã bỏ tô vàng về như cũ trước
+    it.rows.forEach(r=>{ if(r._pw){ Object.entries(r._pw.flags).forEach(([f,t])=>{ if(!(r._ed&&r._ed[f])){ r.flags[f]=t; delete r.fixed[f]; } }); r._pw.nm.forEach(o=>{ if(!o.done) o.open=true; }); }
+      r._pw=null; r._df=null; });
+    it.prev=null; const B = it.noPrev ? null : prevBase(it); if(!B) return;
+    const wd=d=>(parseD(d).getDay()+6)%7, left=new Set(B.S), hit=new Map();
+    const rows=it.rows.filter(r=>r.keep && r._nm && !r.stuck && isDay(r.d));
+    const match=(ks,one)=>rows.forEach(r=>{ if(hit.has(r)) return;
+      const c=[...left].filter(x=>wd(x.d)===wd(r.d) && ks.every(f=>same(f,r[f],sesVal(x,f))));
+      if(c.length===1 || (c.length && !one)){ hit.set(r,c[0]); left.delete(c[0]); } });
+    match(['t0','lop','pm']); match(['t0','lop']); match(['t0','pm'],true); if(B.same) match(['lop'],true);
+    hit.forEach((x,r)=>{
+      // thiếu số LV: đoán theo bản cũ của đúng tiết đó, nhưng vẫn tô vàng
+      if(r._lvNo && !r._o && x.mon && x.mon!==r.mon){ r.mon=x.mon; r.flags.mon=r.flags.mon.replace('đang đoán','lấy theo '+(B.same?'bản đã lưu':'tuần trước')); }
+      const eq=Object.fromEntries(PF.map(f=>[f, same(f,r[f],sesVal(x,f))])), src=B.same ? 'bản đã lưu của tuần này' : 'tuần trước (cùng thứ, giờ)';
+      r._pw={flags:{}, nm:[]};
+      // chỉ bỏ tô vàng khi giá trị giống hệt bản cũ VÀ ít nhất 2 cột khác của dòng cũng khớp
+      const near = f => ['t0','pm','lop','mon','gv'].filter(g=>g!==f && eq[g] && !r.flags[g]).length>=2;
+      const ok = f => { r._pw.flags[f]=r.flags[f]; r.fixed[f]='Giống hệt '+src+' ('+r.flags[f]+')'; delete r.flags[f]; };
+      if(!r.flags.d){
+        PF.slice(0,6).forEach(f=>{ if(r.flags[f] && eq[f] && near(f) && !(f==='mon' && r._lvNo)) ok(f); });
+        const old={gv:[low(x.gv)], tg:(x.tg||[]).map(low)};
+        ['gv','tg'].forEach(f=>{ if(!nmOpen(r,f) || !near(f)) return;
+          r._nm.forEach(o=>{ if(o.f===f && o.open && !o.isNew && old[f].includes(low(o.v))){ o.open=false; r._pw.nm.push(o); } });
+          if(!nmOpen(r,f)) ok(f); });
+      }
+      const d=PF.filter(f=>!eq[f]); r._eq=!d.length;
+      if(B.same && d.length) r._df=Object.fromEntries(d.map(f=>[f, sesVal(x,f)]));
+    });
+    const like = rows.length ? hit.size/rows.length : 0;
+    if(B.same) rows.forEach(r=>{ if(!hit.has(r)) r._df={_new:1}; });
+    // khác tuần: GV/TG đổi mỗi tuần nên không báo; chỉ báo lớp khác ở cùng thứ, giờ, phòng khi lịch hai tuần gần như trùng (dễ là đọc nhầm)
+    else if(like>=0.7){ const c=[...hit].filter(([r,x])=>!same('lop',r.lop,x.lop)); if(c.length<=Math.max(3, rows.length*0.1)) c.forEach(([r,x])=>{ r._df={lop:x.lop}; }); }
+    it.prev={same:B.same, start:B.start, eq:[...hit.keys()].filter(r=>r._eq).length, chg:B.same ? [...hit.keys()].filter(r=>!r._eq).length : 0,
+      add:B.same ? rows.length-hit.size : 0, miss:B.same || like>=0.7 ? [...left] : []};
+  }
+
+  // gom các tên chờ xác nhận. Cách đọc khác mà vẫn đúng chính tả ("Thành" / "Thanh") thì để dòng riêng: có thể là người khác
+  function nameGroups(it){
+    const M=new Map();
+    (it.rows||[]).forEach(r=>{ if(!r.keep || r.stuck) return; (r._nm||[]).forEach(o=>{ if(!o.open) return;
+      const alt = o.rd!==o.v && o.rd.split(' ').every(vnOk) ? o.rd : '', k=[o.v, alt, o.isNew ? '' : o.warn].join('§');
+      if(!M.has(k)) M.set(k,{k, v:o.v, alt, why:o.isNew ? '' : o.warn, occ:[]}); M.get(k).occ.push({r,o}); }); });
+    return [...M.values()];
+  }
+  // sau khi đổi _nm: ghép lại ô gv/tg của dòng, còn tên nào chờ thì giữ tô vàng
+  function nmSync(r){
+    ['gv','tg'].forEach(f=>{ const L=(r._nm||[]).filter(o=>o.f===f); if(!L.length || (r._ed&&r._ed[f])) return;
+      r[f]=L.map(o=>o.v).filter(Boolean).join(', '); const w=L.filter(o=>o.open);
+      if(!w.length) delete r.flags[f]; else if(f==='tg') r.flags.tg='Tên cần kiểm tra: '+w.map(o=>o.v).join(', '); });
+  }
+  function nameApply(it, g, val){
+    val=val.split(',').map(cleanName).filter(Boolean).join(', '); const hitRows=new Set();
+    g.occ.forEach(({r,o})=>{ o.v=val; o.open=false; o.done=true; hitRows.add(r); });
+    if(val) val.split(', ').forEach(n=>OKN.add(n));
+    // cùng tên đó, đọc rõ y hệt, ở ảnh khác đang soát → khỏi hỏi lại
+    items.forEach(i=>(i.rows||[]).forEach(r=>{ if(r.stuck) return; (r._nm||[]).forEach(o=>{ if(o.open && o.isNew && o.rd===o.v && OKN.has(o.v)){ o.open=false; o.done=true; hitRows.add(r); } }); }));
+    hitRows.forEach(nmSync);
+  }
+  // dòng cần xem: của mình · ô đỏ · ô vàng mà khung tên không lo · khác bản đã lưu
+  const needRow = (r,it) => !!r._df || isMine(r) || Object.keys(validate(r,it)).length>0 || Object.keys(r.flags).some(f=>!nmOpen(r,f));
+  const viewHas = (r,it) => it.view==='het' || (it.view==='toi' ? isMine(r) : needRow(r,it));
+  const leftOf = it => ({n:nameGroups(it).length, c:(it.rows||[]).filter(r=>r.keep).reduce((a,r)=>a+Object.keys(r.flags).filter(f=>!nmOpen(r,f)).length,0)});
+  const leftText = L => [L.n?L.n+' tên':'', L.c?L.c+' ô vàng':''].filter(Boolean).join(', ');
 
   /* ---------- 4. Giao diện ---------- */
   const imp=document.getElementById('imp'), list=document.getElementById('impList'), msg=document.getElementById('impMsg');
@@ -1667,7 +1788,7 @@ self.onmessage = async e => { const m = e.data;
     el.querySelector('.bar i').style.width=(it.err?0:it.prog)+'%';
     if(it.done||it.err) el.querySelector('.bar').style.display='none';
   }
-  const FIELDS=[['d','Ngày','date',128],['tiet','Tiết','text',46],['t0','Bắt đầu','text',58],['t1','Kết thúc','text',58],['mon','Môn','text',140],['pm','Phòng','text',50],['lop','Lớp','text',54],['gv','Giáo viên','text',150],['tg','Trợ giảng','text',190]];
+  const FIELDS=[['d','Ngày','date',128],['tiet','Tiết','text',46],['t0','Bắt đầu','text',58],['t1','Kết thúc','text',58],['mon','Môn','text',152],['pm','Phòng','text',50],['lop','Lớp','text',54],['gv','Giáo viên','text',150],['tg','Trợ giảng','text',190]];
   function validate(r, it){
     const bad={};
     if(!/^\d{4}-\d{2}-\d{2}$/.test(r.d||'')) bad.d=1;
@@ -1682,18 +1803,19 @@ self.onmessage = async e => { const m = e.data;
   function rowHTML(it, r, i){
     const bad = r.keep ? validate(r,it) : {};
     const cells = FIELDS.map(([f,_,type])=>{
-      const cls = bad[f]?'bad':(r.flags[f]?'w':(r.fixed[f]?'f':''));
-      const tip = bad[f]?'Sai định dạng hoặc ngoài tuần':(r.flags[f]||r.fixed[f]||'');
+      const chg = r._df && r._df[f]!==undefined;
+      const cls = (bad[f]?'bad':(r.flags[f]?'w':(r.fixed[f]?'f':'')))+(chg?' chg':'');
+      const tip = [bad[f]?'Sai định dạng hoặc ngoài tuần':(r.flags[f]||r.fixed[f]||''), chg?(it.prev&&it.prev.same?'Bản đã lưu: ':'Tuần trước: ')+(r._df[f]||'(trống)'):''].filter(Boolean).join(' · ');
       return `<td><input type="${type}" data-f="${f}" value="${esc(r[f]||'')}" class="${cls}" title="${esc(tip)}"${f==='t0'||f==='t1'?' placeholder="hh:mm" maxlength="5"':''}></td>`;
     }).join('');
-    return `<tr data-r="${i}" class="${r.keep?'':'off'}"><td class="c"><input type="checkbox" data-f="keep" ${r.keep?'checked':''} title="Bỏ chọn để không lưu dòng này"></td>${cells}<td class="c"><input type="checkbox" data-f="dc" ${r.dc?'checked':''} title="Lịch có điều chỉnh (chữ đỏ)"></td><td class="c"><button class="del" data-act="delrow" title="Xoá dòng">×</button></td></tr>`;
+    return `<tr data-r="${i}" class="${r.keep?'':'off'}${r._df&&r._df._new?' new':''}"${r._df&&r._df._new?' title="Bản đã lưu không có dòng này"':''}><td class="c"><input type="checkbox" data-f="keep" ${r.keep?'checked':''} title="Bỏ chọn để không lưu dòng này"></td>${cells}<td class="c"><input type="checkbox" data-f="dc" ${r.dc?'checked':''} title="Lịch có điều chỉnh (chữ đỏ)"></td><td class="c"><button class="del" data-act="delrow" title="Xoá dòng">×</button></td></tr>`;
   }
   function paintItem(it){
     const el=document.getElementById('ic'+it.id); if(!el) return; paintStatus(it);
     const K=knowledge();
     const opts=Object.entries(K.schools).map(([id,S])=>`<option value="${id}" ${it.school.sel===id?'selected':''}>${esc(S.full||S.name)}</option>`).join('')+`<option value="__new" ${it.school.sel==='__new'?'selected':''}>＋ Trường mới…</option>`;
     const isNew=it.school.sel==='__new';
-    const nW=it.rows.filter(r=>Object.keys(r.flags).length).length, nF=it.rows.reduce((a,r)=>a+Object.keys(r.fixed).length,0);
+    if(!it.view) setView(it, store('') || 'can');
     el.querySelector('.ic-body-wrap').innerHTML=`<div class="ic-body">
       <div class="ic-img"><button class="btn sm zoom" data-act="zoom">${it.zoom?'Thu nhỏ ảnh':'Phóng to ảnh'}</button><div class="imgwrap" style="width:${it.zoom?220:100}%"><img src="${it.url}" alt=""><div class="hlbox"></div></div></div>
       <div class="ic-form">
@@ -1704,56 +1826,118 @@ self.onmessage = async e => { const m = e.data;
           <label>Tuần bắt đầu (Thứ 2)<input type="date" data-k="weekStart" value="${esc(it.weekStart)}"></label>
           <label>Nếu tuần này đã có lịch trường này<select data-k="mode"><option value="replace" ${it.mode==='replace'?'selected':''}>Thay bằng lịch mới</option><option value="append" ${it.mode==='append'?'selected':''}>Gộp thêm vào</option></select></label>
         </div>
-        <div class="ic-sum">${it.school.sel!=='__new' && it.school.score<0.8 ? '<span class="w">⚠ Kiểm tra lại tên trường</span>':''}
-          <span>${it.rows.length} dòng</span>${nW?`<span class="w">${nW} dòng cần kiểm tra</span>`:''}${nF?`<span class="f">${nF} ô đã tự sửa</span>`:''}${it.rows.some(r=>r.stuck)?`<span class="w">⚠ ${it.rows.filter(r=>r.stuck).length} dòng có thể bị dính 2 dòng làm một</span>`:''}
-          <label><input type="checkbox" data-k="onlyflag" ${it.onlyflag?'checked':''}> Chỉ hiện dòng cần kiểm tra</label></div>
-        <div class="rvwrap"><table class="rv"><thead><tr><th>Lưu</th>${FIELDS.map(f=>`<th style="width:${f[3]}px">${f[1]}</th>`).join('')}<th title="Lịch có điều chỉnh">ĐC</th><th></th></tr></thead>
-          <tbody>${it.rows.map((r,i)=> (it.onlyflag && !Object.keys(r.flags).length && !Object.keys(validate(r,it)).length) ? '' : rowHTML(it,r,i)).join('')}</tbody></table></div>
+        <div class="nmbox" hidden></div>
+        ${prevHTML(it)}
+        <div class="ic-sum"></div>
+        <div class="rvwrap"></div>
         <button class="btn sm" data-act="addrow" style="margin-top:8px">＋ Thêm dòng</button>
         <div class="notesbox"><h4>Ghi chú theo ngày <span style="font-weight:400;color:var(--muted)">— tick "Nghỉ" nếu các tiết hôm đó bị huỷ (vd thi HKI)</span></h4>
           ${it.notes.map((n,i)=>`<div class="nrow" data-n="${i}"><input type="date" data-nf="d" value="${esc(n.d)}"><input type="text" data-nf="text" value="${esc(n.text)}"><label><input type="checkbox" data-nf="cancel" ${n.cancel?'checked':''}> Nghỉ</label><button class="del btn sm" data-act="delnote">×</button></div>`).join('')}
           <button class="btn sm" data-act="addnote">＋ Thêm ghi chú</button></div>
       </div></div>`;
-    updSave();
+    paintRows(it); paintNames(it); paintSum(it); updSave();
+  }
+  function paintRows(it){
+    const el=document.querySelector('#ic'+it.id+' .rvwrap'); if(!el) return;
+    it.rows.forEach(r=>{ if(viewHas(r,it)) it.vis.add(r); });      // dòng đang hiện thì không tự biến mất khi vừa sửa xong
+    const shown=it.rows.map((r,i)=>it.vis.has(r) ? rowHTML(it,r,i) : '').join('');
+    el.innerHTML = shown ? `<table class="rv"><thead><tr><th>Lưu</th>${FIELDS.map(f=>`<th style="width:${f[3]}px">${f[1]}</th>`).join('')}<th title="Lịch có điều chỉnh">ĐC</th><th></th></tr></thead><tbody>${shown}</tbody></table>`
+      : `<div class="rvnone">${it.view==='toi' ? 'Không thấy tên bạn trong ảnh này.' : 'Không có dòng nào cần xem lại.'}</div>`;
+  }
+  function store(v){ try{ if(v) localStorage.setItem(XEM,v); return localStorage.getItem(XEM); }catch(e){ return v||null; } }
+  function setView(it, v){ it.view = ['can','toi','het'].includes(v) ? v : 'can'; it.vis=new Set(); }
+  function paintSum(it){
+    const el=document.querySelector('#ic'+it.id+' .ic-sum'); if(!el) return;
+    const n=v=>it.rows.filter(r=>viewHas(r,{...it, view:v})).length, off=it.rows.length-it.rows.filter(r=>it.vis.has(r)).length;
+    const nF=it.rows.reduce((a,r)=>a+Object.keys(r.fixed).length,0), nS=it.rows.filter(r=>r.stuck).length;
+    el.innerHTML=`<span class="seg">${[['can','Cần xem'],['toi','Của tui'],['het','Tất cả']].map(([v,t])=>`<button data-act="view" data-v="${v}" class="${it.view===v?'on':''}">${t} (${n(v)})</button>`).join('')}</span>
+      ${it.school.sel!=='__new' && it.school.score<0.8 ? '<span class="w">⚠ Kiểm tra lại tên trường</span>':''}
+      ${nS?`<span class="w">⚠ ${nS} dòng có thể bị dính 2 dòng làm một</span>`:''}${nF?`<span class="f">${nF} ô đã tự sửa</span>`:''}
+      ${off?`<span>Đang ẩn ${off} dòng, vẫn được lưu</span>`:''}`;
+  }
+  function prevHTML(it){
+    const P=it.prev; if(!P) return '';
+    const day=x=>{ const d=parseD(x.d); return (d.getDay()===0?'CN':'Thứ '+(d.getDay()+1)); };
+    const li=P.miss.map(x=>`<li class="${isMine({gv:x.gv,tg:(x.tg||[]).join(',')})?'me':''}">${day(x)} ${esc(x.t[0])} · lớp ${esc(x.lop)} · ${esc(x.pm)} · ${esc([x.gv,...(x.tg||[])].filter(Boolean).join(', '))}</li>`).join('');
+    const head = P.same ? `Tuần này đã có lịch trường này. So với bản đã lưu: <b>${P.eq}</b> dòng giống hệt, <b>${P.chg}</b> dòng thay đổi, <b>${P.add}</b> dòng mới.`
+      : `So với tuần ${ddmm(parseD(P.start))}: <b>${P.eq}</b> dòng giống hệt.`;
+    return `<div class="pvbox">${head}${li?`<details ${P.same||P.miss.length<=5?'open':''}><summary>${P.miss.length} tiết ${P.same?'của bản đã lưu':'của tuần đó'} không thấy trong ảnh này</summary><ul>${li}</ul></details>`:''}</div>`;
+  }
+  // ảnh cắt của tên (cắt 1 lần, nhớ lại)
+  function nmPic(it, {r,o}){
+    if(o.pic!==undefined) return o.pic; o.pic='';
+    try{ const X=it._ctx, c=X.cells[o.f][r._bi], B=o.k===null ? c.boxes : [c.boxes[o.k]], G=X.G;
+      // rộng hơn ảnh đưa cho model (lineCanvas) vài điểm: ở đó nét đầu của chữ sát đường kẻ hay bị mất
+      const x0=Math.max(0,Math.floor(Math.min(...B.map(b=>b.x0))-4)), x1=Math.min(G.W-1,Math.ceil(Math.max(...B.map(b=>b.x1)))), y0=Math.max(0,Math.floor(Math.min(...B.map(b=>b.y0))-3)), y1=Math.min(G.H-1,Math.ceil(Math.max(...B.map(b=>b.y1))+3));
+      let w=x1-x0+1; const h=y1-y0+1, cv=document.createElement('canvas'), g=cv.getContext('2d',{willReadFrequently:true}), d=G.cv.getContext('2d').getImageData(x0,y0,w,h).data;
+      for(let x=w-6;x>10;x--){ let n=0; for(let y=4;y<h-4;y++){ const i=(y*w+x)*4; if(Math.min(d[i],d[i+1],d[i+2])<150) n++; } if(n){ w=Math.min(w,x+8); break; } }   // bỏ khoảng trắng bên phải cho chữ to hơn
+      const z=Math.min(3,Math.max(1,60/h)); cv.width=Math.round(w*z); cv.height=Math.round(h*z); g.imageSmoothingQuality='high'; g.drawImage(G.cv,x0,y0,w,h,0,0,cv.width,cv.height); o.pic=cv.toDataURL('image/png');
+    }catch(e){}
+    return o.pic;
+  }
+  function paintNames(it){
+    const el=document.querySelector('#ic'+it.id+' .nmbox'); if(!el) return;
+    const G=it._ng=nameGroups(it), nc=G.reduce((a,g)=>a+g.occ.length,0); el.hidden=!G.length; if(!G.length){ el.innerHTML=''; return; }
+    const top=el.querySelector('.nmlist') ? el.querySelector('.nmlist').scrollTop : 0; it._nv=it._nv||{};
+    el.innerHTML=`<div class="nmhead"><b>Tên cần xác nhận</b><span>${G.length} tên, dùng cho ${nc} ô. So với ảnh, sai thì sửa rồi bấm Đúng: mọi ô cùng tên đổi theo.</span><span class="sp"></span><button class="btn sm" data-act="nmall">Tất cả đúng</button></div>
+      <datalist id="dlTen">${knowledge().names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="nmlist">${G.map((g,i)=>{ const pic=nmPic(it,g.occ[0]), ng=g.occ.filter(x=>x.o.f==='gv').length, nt=g.occ.length-ng, v=it._nv[g.k];
+        const why=[g.alt?`Ảnh cắt này đọc ra "${g.alt}", trang đoán cùng một người với "${g.v}"`:'', g.why].filter(Boolean).join(' · ');
+        return `<div class="nm" data-g="${i}"><span class="pic">${pic?`<img src="${pic}" alt="Ảnh cắt tên">`:''}</span><input type="text" data-nm list="dlTen" value="${esc(v===undefined?g.v:v)}" aria-label="Tên">
+          <span class="who">${[ng?`giáo viên ${ng} ô`:'', nt?`trợ giảng ${nt} ô`:''].filter(Boolean).join(', ')}</span><button class="btn sm" data-act="nmok">Đúng</button>${why?`<span class="why">${esc(why)}</span>`:''}</div>`; }).join('')}</div>`;
+    el.querySelector('.nmlist').scrollTop=top;
+  }
+  function nmDone(it, idx){      // idx = -1: tất cả
+    const el=document.querySelector('#ic'+it.id+' .nmbox'), G=it._ng||[];
+    const L=(idx<0 ? G.map((_,i)=>i) : [idx]).map(i=>[G[i], el.querySelector(`.nm[data-g="${i}"] input`).value]);
+    L.forEach(([g,v])=>{ if(g){ nameApply(it,g,v); if(it._nv) delete it._nv[g.k]; } });
+    items.forEach(i=>{ if(i.done){ paintRows(i); paintNames(i); paintSum(i); } }); updSave();
+    const nx=document.querySelectorAll('#ic'+it.id+' .nm input'); if(idx>=0 && nx.length) nx[Math.min(idx,nx.length-1)].focus();   // Enter liên tiếp để duyệt nhanh
   }
   function getItem(el){ const c=el.closest('.ic'); return c && items.find(i=>i.id==c.dataset.item); }
   list.addEventListener('input', e=>{
     const t=e.target, it=getItem(t); if(!it) return;
     if(t.dataset.k){ const k=t.dataset.k;
-      if(k==='sel'){ it.school.sel=t.value; if(t.value!=='__new'){ it.school.addr=knowledge().schools[t.value].addr||''; it.school.score=1; } paintItem(it); }
+      if(k==='sel'){ it.school.sel=t.value; if(t.value!=='__new'){ it.school.addr=knowledge().schools[t.value].addr||''; it.school.score=1; } applyPrev(it); setView(it,it.view); paintItem(it); }
       else if(k==='name'||k==='addr'){ it.school[k]=t.value; if(k==='addr') it.school.addrEdited=true; }
       else if(k==='weekStart'){ it.weekStart=t.value; }
       else if(k==='mode') it.mode=t.value;
-      else if(k==='onlyflag'){ it.onlyflag=t.checked; paintItem(it); }
       return;
     }
     const tr=t.closest('tr[data-r]');
     if(tr && t.dataset.f){ const r=it.rows[+tr.dataset.r], f=t.dataset.f;
-      if(t.type==='checkbox'){ r[f]=t.checked; if(f==='keep') tr.classList.toggle('off',!r.keep); }
-      else { r[f]=t.value; delete r.flags[f]; delete r.fixed[f]; t.className=''; t.title=''; const bad=validate(r,it); if(bad[f]) t.className='bad'; }
+      if(t.type==='checkbox'){ r[f]=t.checked; if(f==='keep'){ tr.classList.toggle('off',!r.keep); paintNames(it); paintSum(it); updSave(); } }
+      else { (r._ed=r._ed||{})[f]=1; const nm=(r._nm||[]).filter(o=>o.f===f && o.open); nm.forEach(o=>{ o.open=false; o.done=true; });
+        const wf=!!(r.flags[f]||r.fixed[f]); if(nm.length||wf) setTimeout(()=>{ paintNames(it); paintSum(it); updSave(); },0);
+        r[f]=t.value; delete r.flags[f]; delete r.fixed[f]; t.className=''; t.title=''; const bad=validate(r,it); if(bad[f]) t.className='bad'; }
       return;
     }
+    const ng=t.closest('.nm'); if(ng && it._ng[+ng.dataset.g]){ (it._nv=it._nv||{})[it._ng[+ng.dataset.g].k]=t.value; return; }
     const nr=t.closest('.nrow');
     if(nr){ const n=it.notes[+nr.dataset.n], f=t.dataset.nf; n[f]= t.type==='checkbox'? t.checked : t.value; }
   });
-  list.addEventListener('change', e=>{ const t=e.target, it=getItem(t); if(it && t.dataset.k==='weekStart') paintItem(it); });
+  list.addEventListener('change', e=>{ const t=e.target, it=getItem(t); if(it && t.dataset.k==='weekStart'){ applyPrev(it); setView(it,it.view); paintItem(it); } });
+  list.addEventListener('keydown', e=>{ if(e.key!=='Enter' || !e.target.matches('.nm input')) return; e.preventDefault(); nmDone(getItem(e.target), +e.target.closest('.nm').dataset.g); });
   list.addEventListener('click', e=>{
     const b=e.target.closest('[data-act]'), it=b && getItem(b);
     if(b && it){
       const a=b.dataset.act;
       if(a==='remove'){ it.removed=true; document.getElementById('ic'+it.id).remove(); items=items.filter(x=>x!==it); updSave(); return; }
+      if(a==='nmok'){ nmDone(it, +b.closest('.nm').dataset.g); return; }
+      if(a==='nmall'){ nmDone(it, -1); return; }
+      if(a==='view'){ store(b.dataset.v); setView(it, b.dataset.v); paintItem(it); return; }
       if(a==='skipvo'){ if(it._skip) it._skip(); return; }
       if(a==='zoom'){ it.zoom=!it.zoom; const card=document.getElementById('ic'+it.id); card.querySelector('.imgwrap').style.width=(it.zoom?220:100)+'%'; b.textContent=it.zoom?'Thu nhỏ ảnh':'Phóng to ảnh'; return; }
       if(a==='delrow'){ it.rows.splice(+b.closest('tr').dataset.r,1); paintItem(it); return; }
-      if(a==='addrow'){ const last=it.rows[it.rows.length-1]||{}; it.rows.push({keep:true,d:last.d||it.weekStart,tiet:'',t0:'',t1:'',mon:last.mon||'',pm:last.pm||'',lop:'',gv:'',tg:'',dc:false,flags:{},fixed:{}}); it.onlyflag=false; paintItem(it); return; }
+      if(a==='addrow'){ const last=it.rows[it.rows.length-1]||{}; it.rows.push({keep:true,d:last.d||it.weekStart,tiet:'',t0:'',t1:'',mon:last.mon||'',pm:last.pm||'',lop:'',gv:'',tg:'',dc:false,flags:{},fixed:{}}); it.vis.add(it.rows[it.rows.length-1]); paintItem(it); return; }
       if(a==='delnote'){ it.notes.splice(+b.closest('.nrow').dataset.n,1); paintItem(it); return; }
       if(a==='addnote'){ it.notes.push({d:it.weekStart,text:'',cancel:false}); paintItem(it); return; }
     }
   });
   list.addEventListener('focusin', e=>{
-    const tr=e.target.closest('tr[data-r]'), it=tr && getItem(tr); if(!it) return;
-    const r=it.rows[+tr.dataset.r]; const card=document.getElementById('ic'+it.id);
-    card.querySelectorAll('tr.cur').forEach(x=>x.classList.remove('cur')); tr.classList.add('cur');
+    const tr=e.target.closest('tr[data-r]'), nm=e.target.closest('.nm'), it=(tr||nm) && getItem(tr||nm); if(!it) return;
+    const r=tr ? it.rows[+tr.dataset.r] : it._ng[+nm.dataset.g].occ[0].r; const card=document.getElementById('ic'+it.id);
+    card.querySelectorAll('tr.cur').forEach(x=>x.classList.remove('cur')); if(tr) tr.classList.add('cur');
     const box=card.querySelector('.hlbox'), pane=card.querySelector('.ic-img');
     if(r.y0===undefined){ box.style.display='none'; return; }
     box.style.display='block'; box.style.top=(r.y0/it.H*100)+'%'; box.style.height=((r.y1-r.y0)/it.H*100)+'%';
@@ -1763,6 +1947,8 @@ self.onmessage = async e => { const m = e.data;
   function updSave(){
     const ready=items.filter(i=>i.done && !i.removed);
     saveBtn.disabled = !ready.length || items.some(i=>i.started && !i.done && !i.err);
+    const L=ready.filter(i=>i.rows).map(leftOf).reduce((a,x)=>({n:a.n+x.n, c:a.c+x.c}),{n:0,c:0});
+    document.getElementById('impLeft').textContent = leftText(L) ? 'Chưa kiểm tra: '+leftText(L) : '';
     saveBtn.textContent = ready.length>1 ? `Lưu ${ready.length} ảnh vào lịch` : 'Lưu vào lịch';
   }
 
@@ -1896,7 +2082,7 @@ self.onmessage = async e => { const m = e.data;
       if((parseD(it.weekStart).getDay())!==1){ msg.textContent=`Ảnh "${it.name}": ngày bắt đầu tuần phải là Thứ 2.`; return; }
       if(it.school.sel==='__new' && !it.school.name.trim()){ msg.textContent=`Ảnh "${it.name}": hãy nhập tên trường mới.`; return; }
       const badN=it.rows.filter(r=>r.keep && Object.keys(validate(r,it)).length).length;
-      if(badN){ it.onlyflag=false; paintItem(it); msg.textContent=`Ảnh "${it.name}": còn ${badN} dòng có ô màu đỏ (sai định dạng hoặc ngày ngoài tuần). Sửa hoặc bỏ tick "Lưu".`; return; }
+      if(badN){ if(it.view==='toi') setView(it,'can'); paintItem(it); msg.textContent=`Ảnh "${it.name}": còn ${badN} dòng có ô màu đỏ (sai định dạng hoặc ngày ngoài tuần). Sửa hoặc bỏ tick "Lưu".`; return; }
     }
     const ov=A.loadOverlay(); ov.schools=ov.schools||{}; ov.weeks=ov.weeks||[];
     const D=A.DATA; const usedIds={...D.schools};
@@ -2123,7 +2309,7 @@ ${wk}
     Object.keys(dirCache).forEach(k=>delete dirCache[k]);
     batBtn.textContent='Dừng'; bIn.disabled=true;
     for(let i=0;i<batFiles.length && !batStop;i++){
-      const f=batFiles[i], it={id:'b'+i, name:f.name, url:URL.createObjectURL(f), rows:[], notes:[]}, t0=performance.now();
+      const f=batFiles[i], it={noPrev:true, id:'b'+i, name:f.name, url:URL.createObjectURL(f), rows:[], notes:[]}, t0=performance.now();
       let status='ok', err='';
       try{ await processItem(it, {vo:false}); }   // chạy cả thư mục: chỉ đo lich3 + luật (VietOCR quá lâu với hàng trăm ảnh)
       catch(e){ status=/Không tìm thấy bảng/.test(e.message||'')?'no_table':'error'; err=e.message||String(e); }
@@ -2193,7 +2379,7 @@ ${wk}
     document.getElementById('dlCell').onclick=()=>dl(csvCells(),'bao_cao_o.csv');
   }
   window.__bat = { get learned(){ return learnedList; }, get res(){ return batRes; }, get cells(){ return batCells; }, get nTrain(){ return nTrain; }, get nReview(){ return nReview; }, get running(){ return batRunning; } };
-  window.__imp = { get items(){ return items; }, exportText, processItem, sim, pickName, knowledge, VO, voOn, PHONE };
+  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, VO, voOn, PHONE };
 })();
 </script>
 
