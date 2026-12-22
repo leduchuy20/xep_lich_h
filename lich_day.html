@@ -757,9 +757,10 @@
     lineLangPath: new URL('models', location.href).href,
     lineGzip: true,
     lineWorkers: 0,       // 0 = tự chọn theo số nhân CPU (tối đa 4)
-    // model mới do notebook Colab v8 tự đưa lên (cách A): bucket công khai lich-model trên Supabase,
-    // <modelBase>/latest.json = {model:'lich4', …} → đọc <modelBase>/lich4.traineddata.gz; lỗi / không có → dùng lineModel ở trên
-    modelBase: 'https://hglyynenhefikddsxgsl.supabase.co/storage/v1/object/public/lich-model',
+    // B5: model mới do notebook Colab v9 tự đưa lên kho công khai Hugging Face.
+    // <modelBase>/latest.json = {lich:{model:'lich4'}, vietocr:{dir:'vietocr2'}, …} → <modelBase>/lich/lich4.traineddata.gz, <modelBase>/vietocr2/*;
+    // không có / lỗi gì cũng quay về lineModel (GitHub) và voBase bên dưới
+    modelBase: 'https://huggingface.co/le-dhuy/xep-lich-ocr/resolve/main',
     // B4: VietOCR (vgg_transformer, ONNX fp16) đọc lại cột tên gv/tg — chỉ trên máy tính, trang chạy qua http(s).
     // Model ở Hugging Face, lưu Cache Storage theo URL (dùng chung với vietocr_thu.html). Đổi model → đổi thư mục/URL, đừng ghi đè file cũ.
     voBase: 'https://huggingface.co/le-dhuy/xep-lich-ocr/resolve/main/vietocr/',
@@ -849,19 +850,21 @@
   // nhóm worker đọc từng dòng bằng model fine-tune (psm 13)
   // file:// không tải được model (worker treo) → chỉ bật khi đường dẫn model là http(s)
   let linePoolP = null; const LINE = {state: CFG.lineModel && /^https?:/.test(CFG.lineLangPath||'') ? 'chua' : 'tat', err: '', model: CFG.lineModel};
-  // model mới nhất (cách A): đọc latest.json trong bucket công khai; không có / lỗi / quá 5 s → null (dùng model mặc định)
+  // model mới nhất: đọc latest.json một lần cho cả hai bộ đọc (hỏi lại sau 10 phút); không có / lỗi / quá 5 s → {} (dùng model mặc định)
+  let latP=null, latAt=0;
+  const getJSON = async(url, opt) => { const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(), 5000); try{ return await fetch(url,{cache:'no-store', signal:ctl.signal, ...opt}); } finally{ clearTimeout(t); } };
+  function latestInfo(){
+    if(latP && Date.now()-latAt<600000) return latP; latAt=Date.now();
+    return latP=(async()=>{
+      if(!CFG.modelBase || !/^https?:/.test(CFG.modelBase)) return {};
+      try{ const r=await getJSON(CFG.modelBase+'/latest.json'); if(!r.ok) return {}; const j=await r.json(), m=String(j&&j.lich&&j.lich.model||''), d=String(j&&j.vietocr&&j.vietocr.dir||'');
+        return {lich:/^lich\d+$/.test(m)?m:'', vo:/^vietocr\d*$/.test(d)?d:''}; }catch(e){ return {}; }
+    })();
+  }
   async function latestModel(){
-    if(!CFG.modelBase || !/^https?:/.test(CFG.modelBase)) return null;
-    try{
-      const ctl = new AbortController(), t = setTimeout(()=>ctl.abort(), 5000);
-      const r = await fetch(CFG.modelBase + '/latest.json', {cache:'no-store', signal:ctl.signal});
-      if(!r.ok){ clearTimeout(t); return null; }
-      const j = await r.json(), m = String(j && j.model || '');
-      if(!/^lich\d+$/.test(m) || m === CFG.lineModel){ clearTimeout(t); return null; }
-      // file model phải có thật: tesseract.js gặp 404 không báo lỗi mà treo tới hết 120 s
-      const h = await fetch(CFG.modelBase + '/' + m + '.traineddata.gz', {method:'HEAD', cache:'no-store', signal:ctl.signal}); clearTimeout(t);
-      return h.ok ? m : null;
-    }catch(e){ return null; }
+    const m=(await latestInfo()).lich; if(!m || m===CFG.lineModel) return null;
+    // file model phải có thật: tesseract.js gặp 404 không báo lỗi mà treo tới hết 120 s
+    try{ return (await getJSON(CFG.modelBase+'/lich/'+m+'.traineddata.gz',{method:'HEAD'})).ok ? m : null; }catch(e){ return null; }
   }
   async function getLinePool(){
     if(!linePoolP) linePoolP = (async()=>{
@@ -882,7 +885,7 @@
       };
       const m = await latestModel();
       if(m){
-        try{ const ws = await load(m, CFG.modelBase, true); LINE.model = m; return ws; }
+        try{ const ws = await load(m, CFG.modelBase+'/lich', true); LINE.model = m; return ws; }
         catch(e){ console.warn('Không tải được model mới '+m+' → dùng '+CFG.lineModel, e); }
       }
       const ws = await load(CFG.lineModel, CFG.lineLangPath, CFG.lineGzip!==false); LINE.model = CFG.lineModel; return ws;
@@ -906,7 +909,7 @@
   const VOK='lich_vietocr';   // localStorage: '0' = người dùng tắt
   const voCan = () => !PHONE && !!CFG.voBase && /^https?:$/.test(location.protocol) && !!window.Worker;
   const voOn = () => { if(!voCan()) return false; try{ return localStorage.getItem(VOK)!=='0'; }catch(e){ return true; } };
-  const VO = {p:null, ws:[], vocab:null, got:0, total:78e6, stage:'', err:'', errAt:0, onProg:null, idle:0};
+  const VO = {p:null, ws:[], vocab:null, got:0, total:78e6, stage:'', err:'', errAt:0, onProg:null, idle:0, base:'', ver:''};
   // chạy trong worker: chỉ dùng biến toàn cục của worker, không đụng gì ở ngoài
   const VO_SRC = () => `
 const FP16 = 10, FP32 = 1;
@@ -1032,7 +1035,7 @@ self.onmessage = async e => { const m = e.data;
              end(){ fail('đã dừng'); w.terminate(); URL.revokeObjectURL(url); } };
   }
   async function voFetch(name){
-    const url=CFG.voBase+name; let cache=null; try{ cache=await caches.open(CFG.voCache); }catch(e){}
+    const url=VO.base+name; let cache=null; try{ cache=await caches.open(CFG.voCache); }catch(e){}
     const hit = cache && await cache.match(url).catch(()=>null);
     if(hit){ const b=await hit.arrayBuffer(); VO.got+=b.byteLength; return b; }
     const ctl=new AbortController(); let tm; const beat=()=>{ clearTimeout(tm); tm=setTimeout(()=>ctl.abort(), CFG.voStall); };
@@ -1047,6 +1050,7 @@ self.onmessage = async e => { const m = e.data;
     }catch(e){ throw e.name==='AbortError' ? new Error('Tải '+name+' bị đứng quá '+Math.round(CFG.voStall/1000)+' giây') : e; }
     finally{ clearTimeout(tm); }
   }
+  async function voDrop(f){ try{ const c=await caches.open(CFG.voCache); for(const r of await c.keys()) if(f(r.url)) await c.delete(r); }catch(e){} }
   function getVO(){
     clearTimeout(VO.idle);
     if(VO.p) return VO.p;
@@ -1054,14 +1058,22 @@ self.onmessage = async e => { const m = e.data;
     VO.got=0; VO.err=''; VO.stage='tai';
     const run=(async()=>{
       try{
-        VO.vocab=JSON.parse(new TextDecoder().decode(await voFetch('vocab.json')));
-        const enc=await voFetch('encoder.onnx'), dec=await voFetch('decoder.onnx');
-        VO.stage='nap'; VO.onProg && VO.onProg();
+        const dir=(await latestInfo()).vo, moi=dir ? CFG.modelBase+'/'+dir+'/' : '', bases=moi && moi!==CFG.voBase ? [moi, CFG.voBase] : [CFG.voBase];
         const cores=navigator.hardwareConcurrency||4, mem=navigator.deviceMemory||4;
-        const n=CFG.voWorkers || (mem>=8 && cores>=12 ? 3 : mem>=8 && cores>=6 ? 2 : 1);
+        const n=CFG.voWorkers || (mem>=8 && cores>=12 ? 3 : mem>=8 && cores>=6 ? 2 : 1); let enc, dec;
         const mk=async()=>{ const w=voWorker(); try{ const e=enc.slice(0), d=dec.slice(0); await w.ask({t:'init', ort:CFG.voOrt, enc:e, dec:d}, [e,d], 90000); VO.ws.push(w); }catch(x){ w.end(); throw x; } };
-        try{ await mk(); }
-        catch(x){ if(/protobuf|wire type|INVALID|failed to load model|deserialize/i.test(x.message)) try{ await caches.delete(CFG.voCache); }catch(e){} throw x; }   // file đã lưu bị hỏng → lần sau tải lại
+        for(let k=0;k<bases.length;k++){
+          VO.base=bases[k]; VO.ver=bases[k].replace(/\/$/,'').split('/').pop(); VO.got=0; VO.stage='tai';
+          try{
+            VO.vocab=JSON.parse(new TextDecoder().decode(await voFetch('vocab.json')));
+            enc=await voFetch('encoder.onnx'); dec=await voFetch('decoder.onnx'); VO.stage='nap'; VO.onProg && VO.onProg();
+            await mk(); break;
+          }catch(x){
+            const hong=/protobuf|wire type|INVALID|failed to load model|deserialize|JSON/i.test(x.message); if(hong) await voDrop(u=>u.startsWith(VO.base));   // file đã lưu bị hỏng → lần sau tải lại
+            if(k===bases.length-1 || !(hong || /^HTTP/.test(x.message))) throw x; console.warn('Không dùng được '+VO.ver+' → dùng bản mặc định', x);
+          }
+        }
+        if(VO.base===moi) voDrop(u=>!u.startsWith(moi));        // đã chạy được bản mới → bỏ bản cũ khỏi bộ nhớ đệm (~78 MB)
         await Promise.allSettled(Array.from({length:n-1}, mk));                         // thiếu RAM cho worker thêm → chạy với số đã có
         VO.stage='on';
       }catch(e){ VO.err=(e&&e.message)||String(e); VO.errAt=Date.now(); VO.stage='loi'; voEnd(); throw e; }
@@ -1310,9 +1322,9 @@ self.onmessage = async e => { const m = e.data;
       }catch(e){ console.warn('Không dùng được model đọc dòng → đọc bằng vie/eng như cũ:', e); }
     }
     // B4: cột tên đọc lại bằng VietOCR (chỉ dòng lich3 chưa ra đúng y một tên đã biết)
-    it.voN=0; it.voNote='';
+    it.voN=0; it.voNote=''; it.voVer='';
     if(opt.vo!==false && voOn()){
-      try{ it.voN=await voNames(it, cells, G, s, set); }
+      try{ it.voN=await voNames(it, cells, G, s, set); if(it.voN) it.voVer=VO.ver; }
       catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên và lớp đọc bằng lich3';
         else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên và lớp đọc bằng lich3'; console.warn('VietOCR:', e); } }
     }
@@ -1326,7 +1338,7 @@ self.onmessage = async e => { const m = e.data;
     it.done=true; it.prog=100; it._tDone=Date.now();
     const nw=leftText(leftOf(it));
     it.status = `Xong · ${it.rows.length} dòng` + (nw?` · cần kiểm tra: ${nw}`:' · không có ô nào cần kiểm tra')
-      + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'') + (it.voN?` + VietOCR (${it.voN} dòng)`:'') + (it.voNote?` · ${it.voNote}`:'');
+      + (it.lineModel?` · đọc bằng model ${it.lineModel}`:'') + (it.voN?` + VietOCR${/^vietocr\d+$/.test(it.voVer)?' '+it.voVer.slice(7):''} (${it.voN} dòng)`:'') + (it.voNote?` · ${it.voNote}`:'');
   }
 
   /* ---------- 3. Hiểu nội dung ---------- */
@@ -1947,6 +1959,7 @@ self.onmessage = async e => { const m = e.data;
     save(a){ try{ localStorage.setItem(SQK, JSON.stringify(a.slice(-SQMAX))); return true; }catch(e){ return false; } },
     drop(ids){ const s=new Set(ids); this.save(this.load().filter(x=>!s.has(x.id))); }
   };
+  const modelTag = it => (it.lineModel||'')+(it.voVer?'+'+it.voVer:'');      // vd lich4+vietocr2 → so được chất lượng trước / sau khi đổi model
   function soatRecord(it){
     const O=it._orig; if(!O || !O.rows) return null;
     const kept=new Set(it.rows), cells=[];
@@ -1969,7 +1982,7 @@ self.onmessage = async e => { const m = e.data;
     cells.push({f:'truong', o:o0, v:v0, st:'meta', ...(eSch?{e:1}:{})});
     cells.push({f:'tuan', o:O.weekStart||'', v:it.weekStart, st:'meta', ...((O.weekStart||'')!==it.weekStart?{e:1}:{})});
     return { id:uuid(), saved_at:new Date().toISOString(), week_start:it.weekStart, school:v0, file_name:String(it.name||'').slice(0,200),
-      model:it.lineModel||'', ms_ocr: it._t0&&it._tDone ? it._tDone-it._t0 : null, ms_review: it._tDone ? Date.now()-it._tDone : null,
+      model:modelTag(it), ms_ocr: it._t0&&it._tDone ? it._tDone-it._t0 : null, ms_review: it._tDone ? Date.now()-it._tDone : null,
       n_rows:O.rows.length, cells };
   }
   function soatEnqueue(ready){
@@ -2021,7 +2034,7 @@ self.onmessage = async e => { const m = e.data;
         c.boxes.forEach((b,k)=>{ const gt=String(gts[k]||'').trim(); if(!gt) return;
           const raw=String(c.lines[k]||'');
           jobs.push({path:`${it._soatId}/${r._bi}_${f}_${k}.png`, b, row:{soat_id:it._soatId, week_start:it.weekStart, school:it.school.sel,
-            f, bi:r._bi, k, gt, raw, vo:c.vo && c.vo[k] || null, vop:c.vo && c.vo[k] ? c.vop[k] : null, model:it.lineModel||'', sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
+            f, bi:r._bi, k, gt, raw, vo:c.vo && c.vo[k] || null, vop:c.vo && c.vo[k] ? c.vop[k] : null, model:modelTag(it), sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
       });
     });
     return jobs.map(j=>({...j, G:X.G, s:X.s}));
