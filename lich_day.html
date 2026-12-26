@@ -161,6 +161,13 @@
   .modal table{width:100%;border-collapse:collapse;font-size:13.5px}
   .modal td{padding:6px 0;border-top:1px solid var(--line);vertical-align:top}
   .modal td:first-child{color:var(--muted);width:110px}
+  .lk{font:inherit;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  .modal .sua label{display:block;margin-top:10px;font-size:13px;font-weight:600}
+  .modal .sua input,.modal .sua textarea,.modal .gop select{display:block;width:100%;margin-top:4px;font:inherit;font-weight:400;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#fff;resize:vertical}
+  .modal .hang{display:flex;align-items:center;gap:8px;margin-top:12px}
+  .modal .hang .sp{flex:1} .modal .hang a{text-decoration:none} .modal .gop .hang select{margin:0;min-width:0;flex:1}
+  .modal .gop{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;font-size:13.5px}
+  .modal .gop p{margin:3px 0 0;color:var(--muted)} .modal .gop .bao2{color:#a16207;margin-top:8px}
   .modal .x{float:right;border:0;background:var(--soft);border-radius:8px;width:30px;height:30px;font-size:16px;cursor:pointer}
 
   footer{color:var(--muted);font-size:12.5px;margin-top:40px}
@@ -301,7 +308,10 @@
   .ic-form{padding:12px 14px;min-width:0}
   .ic-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 12px;margin-bottom:10px}
   .ic-meta label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+  .ic-meta .rong{grid-column:1/-1}
+  .tdbao div{font-size:13px;color:#a16207;margin:0 0 8px} .tdbao b{color:var(--ink)} .tdbao .btn{margin-left:4px}
   .ic-meta input,.ic-meta select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;color:var(--ink);background:#fff}
+  .ic-meta input.w{background:#fef3c7;border-color:#fcd34d}
   .ic-sum{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:4px 0 8px}
   .ic-sum .w{color:#a16207;font-weight:600}
   .ic-sum .f{color:#1d4ed8;font-weight:600}
@@ -441,19 +451,33 @@
   const clean = s => { const {id,start,end,role,cancel,_lane,...r} = s; return r; };
   function mergeData(){
     const base = JSON.parse(JSON.stringify({me:L.me, schools:L.schools||{}, weeks:L.weeks||[]}));
-    const ov = loadOverlay();
+    const ov = loadOverlay(), gop = ov.gop||{};      // gop = {mã đã gộp: mã còn giữ}
     Object.assign(base.schools, ov.schools||{});
+    Object.keys(gop).forEach(id=>{ delete base.schools[id]; });
+    base.weeks.forEach(w=>{ w.sessions = (w.sessions||[]).filter(x=>!gop[x.s]); w.notes = (w.notes||[]).filter(n=>!gop[n.s]); });
     (ov.weeks||[]).forEach(ow=>{
       let w = base.weeks.find(x=>x.start===ow.start);
       if(!w){ w={start:ow.start, end:ow.end, notes:[], sessions:[]}; base.weeks.push(w); }
       w.notes = w.notes||[];
-      Object.entries(ow.schools||{}).forEach(([sid,v])=>{
+      Object.entries(ow.schools||{}).forEach(([sid,v])=>{ if(gop[sid]) return;
         w.sessions = w.sessions.filter(x=>x.s!==sid).concat((v.sessions||[]).map(x=>({...x,s:sid})));
         w.notes = w.notes.filter(n=>n.s!==sid).concat((v.notes||[]).map(n=>({...n,s:sid})));
       });
     });
     return base;
   }
+  // gộp trường src vào dst trong bản ov: tuần nào dst chưa có lịch thì nhận lịch của src, tuần nào cả hai cùng có thì giữ của dst.
+  // ov.gop nhớ mã đã bỏ → LichSync báo cho cloud và máy khác, và genId không cấp lại mã đó.
+  function gopTruong(ov, src, dst){
+    ov.gop = ov.gop||{}; ov.schools = ov.schools||{}; ov.weeks = ov.weeks||[];
+    while(ov.gop[dst]) dst = ov.gop[dst]; if(dst===src) return 0;      // dst cũng đã gộp vào trường khác
+    let moved = 0;
+    ov.weeks.forEach(w=>{ const S=w.schools||{}; if(!S[src]) return; if(!S[dst]){ S[dst]=S[src]; moved++; } delete S[src]; });
+    delete ov.schools[src];
+    Object.keys(ov.gop).forEach(k=>{ if(ov.gop[k]===src) ov.gop[k]=dst; }); ov.gop[src]=dst;
+    return moved;
+  }
+  const tenNgan = full => full.split(/\s+[-–]\s+/)[0].trim();
   let DATA = null, weeks = [];
   function rebuild(){
     DATA = mergeData();
@@ -654,12 +678,48 @@
     const list = all.filter(s=>s.d===selDay).sort((a,b)=>a.start-b.start), notes = w.notes.filter(n=>n.s===selSchool && n.d===selDay), off = !live(selDay).length;
     const nm = all.filter(s=>s.role && !s.cancel).length;
     return `<div class="chontr">${ids.map(id=>`<button data-school="${id}" class="${id===selSchool?'on':''}" aria-pressed="${id===selSchool}" style="${mau(sc(id))}">${esc(sc(id).name)}</button>`).join('')}</div>
-      <section class="tr" style="${mau(S)}"><h2>${esc(S.full)}</h2><p>${S.addr?`${esc(S.addr)}. <a href="${mapQ(S.addr)}" target="_blank" rel="noopener">Mở bản đồ</a>`:''}</p>
+      <section class="tr" style="${mau(S)}"><h2>${esc(S.full)}</h2><p>${S.addr?`${esc(S.addr)}. <a href="${mapQ(S.addr)}" target="_blank" rel="noopener">Mở bản đồ</a> · `:''}<button class="lk" data-sua="${esc(selSchool)}">Sửa trường</button></p>
       <div class="chonng">${days.map(d=>{ const dt=parseD(d), L=live(d), m=L.filter(s=>s.role).length;
         return `<button data-day="${d}" class="${d===selDay?'on':''}" aria-pressed="${d===selDay}"><b>${thu(dt)}<i>${ddmm(dt)}</i></b><span class="${m?'ban':''}">${!L.length?'Nghỉ':m?`<u>Bạn dạy </u>${m} ca`:`${L.length} ca`}</span></button>`; }).join('')}</div>
       ${notes.map(n=>`<div class="bao ${n.cancel?'huy':''}">${esc(n.text)}${n.cancel&&off?`<small>${list.length} ca trong lịch gốc không diễn ra.</small>`:''}</div>`).join('')}
       ${off?`<details class="goc"><summary>Xem lịch gốc của ngày này</summary>${dayTable(list)}</details>`:dayTable(list)}
       ${nm?'':'<p style="margin-top:16px">Tuần này bạn không có ca nào ở trường này.</p>'}</section>`;
+  }
+
+  /* ---------- Sửa trường: tên, địa chỉ, gộp hai trường trùng ---------- */
+  function openTruong(id){
+    const S = sc(id), tuan = x => weeks.filter(w=>w.sessions.some(s=>s.s===x)||w.notes.some(n=>n.s===x)).map(w=>w.start);
+    const khac = Object.entries(DATA.schools).filter(([k])=>k!==id).sort((a,b)=>a[1].full.localeCompare(b[1].full,'vi'));
+    modal.innerHTML = `<button class="x" data-m="dong" aria-label="Đóng">×</button><h3>Sửa trường</h3>
+      <form class="sua"><label>Tên trường<input name="full" value="${esc(S.full)}" required></label>
+        <label>Tên ngắn (hiện trong lịch)<input name="name" value="${esc(S.name)}" required></label>
+        <label>Địa chỉ (dùng để mở bản đồ)<textarea name="addr" rows="2">${esc(S.addr)}</textarea></label>
+        <div class="hang"><a class="btn sm" data-m="map" target="_blank" rel="noopener">Thử trên bản đồ</a><span class="sp"></span><button class="btn sm primary">Lưu</button></div></form>
+      ${khac.length?`<div class="gop"><b>Trường này bị nhập trùng?</b><p>Gộp vào trường đúng: lịch được chuyển sang, “${esc(S.name)}” biến mất ở mọi máy.</p>
+        <div class="hang"><select aria-label="Gộp vào trường"><option value="">Chọn trường đúng…</option>${khac.map(([k,v])=>`<option value="${esc(k)}">${esc(v.full)}</option>`).join('')}</select><button class="btn sm" data-m="gop" disabled>Gộp</button></div><p class="bao2" role="status"></p></div>`:''}`;
+    const f = modal.querySelector('form'), dong = ()=>mbg.classList.remove('on'), map = modal.querySelector('[data-m="map"]');
+    const paintMap = ()=>{ map.href = mapQ(f.addr.value.trim()||f.full.value.trim()); }; paintMap(); f.addr.oninput = paintMap;
+    // tên ngắn đang là phần đầu của tên trường → đổi tên trường thì đổi theo
+    let auto = S.name===tenNgan(S.full); f.elements.name.oninput = ()=>{ auto=false; }; f.full.oninput = ()=>{ if(auto) f.elements.name.value=tenNgan(f.full.value); };
+    modal.querySelector('[data-m="dong"]').onclick = dong;
+    const ghi = ov => { if(window.LichApp.saveOverlay(ov)) return true; alert('Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?).'); return false; };
+    f.onsubmit = e=>{ e.preventDefault(); const g=x=>x.value.replace(/\s+/g,' ').trim(), full=g(f.full); if(!full) return;
+      const ov=loadOverlay(); ov.schools=ov.schools||{}; ov.schools[id]={...S, full, name:g(f.elements.name)||tenNgan(full), addr:g(f.addr)};
+      if(ghi(ov)){ dong(); window.LichApp.refresh(); } };
+    const chon = modal.querySelector('.gop select'), nut = modal.querySelector('[data-m="gop"]'), bao = modal.querySelector('.bao2'); if(!chon) { mbg.classList.add('on'); return; }
+    const trung = dst => { const b=tuan(dst); return tuan(id).filter(x=>b.includes(x)); };
+    chon.onchange = ()=>{ nut.disabled=!chon.value; const t=chon.value?trung(chon.value):[];
+      bao.textContent = t.length ? `Tuần ${t.map(x=>ddmm(parseD(x))).join(', ')}: cả hai đều có lịch, sẽ giữ lịch của “${sc(chon.value).name}” và bỏ lịch của “${S.name}”.` : ''; };
+    nut.onclick = ()=>{ const dst=chon.value; if(!dst || !confirm(`Gộp “${S.full}” vào “${sc(dst).full}”?\n${bao.textContent?bao.textContent+'\n':''}Không hoàn tác được.`)) return;
+      const ov=loadOverlay(); ov.schools=ov.schools||{}; ov.weeks=ov.weeks||[];
+      // lịch của hai trường có thể đang nằm ở file lich_data.js → chép vào bản trình duyệt trước
+      weeks.forEach(w=>[id,dst].forEach(k=>{ const ss=w.sessions.filter(s=>s.s===k), nn=w.notes.filter(n=>n.s===k); if(!ss.length && !nn.length) return;
+        let ow=ov.weeks.find(x=>x.start===w.start); if(!ow){ ow={start:w.start, end:w.end||iso(addDays(parseD(w.start),6)), schools:{}}; ov.weeks.push(ow); }
+        ow.schools=ow.schools||{}; if(!ow.schools[k]) ow.schools[k]={sessions:ss.map(clean), notes:nn}; }));
+      if(!ov.schools[dst]) ov.schools[dst]={...DATA.schools[dst]};
+      gopTruong(ov, id, dst); if(!ghi(ov)) return;
+      selSchool=dst; store.set('lich_school',dst); dong(); window.LichApp.refresh(); };
+    mbg.classList.add('on');
   }
 
   /* ---------- render ---------- */
@@ -676,12 +736,13 @@
     app.innerHTML = tab==='me' ? renderMe(w) : renderSchool(w);
     app.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openSession(w,+el.dataset.id));
     app.querySelectorAll('[data-school]').forEach(el=>el.onclick=()=>{ selSchool=el.dataset.school; store.set('lich_school',selSchool); render(); });
+    app.querySelectorAll('[data-sua]').forEach(el=>el.onclick=()=>openTruong(el.dataset.sua));
     app.querySelectorAll('[data-day]').forEach(el=>el.onclick=()=>{ selDay=el.dataset.day; render(); const b=app.querySelector('.chonng .on'); if(b) b.focus({preventScroll:true}); });
     document.dispatchEvent(new Event('lich:render'));
   }
   window.LichApp = {
     get DATA(){ return DATA; }, get me(){ return L.me; },
-    loadOverlay, saveOverlay, clearOverlay, clean,
+    loadOverlay, saveOverlay, clearOverlay, clean, gopTruong, tenNgan,
     refresh(start){ rebuild(); if(start){ const i=weeks.findIndex(w=>w.start===start); if(i>=0) wi=i; } render(); },
     h:{ esc, parseD, iso, addDays, toMin, hhmm, thu, ddmm, sc, tint, norm }
   };
@@ -1098,8 +1159,20 @@ self.onmessage = async e => { const m = e.data;
     }catch(e){ VO.err=(e&&e.message)||String(e); VO.errAt=Date.now(); voEnd(); throw e; }
   }
   const mb = n => Math.round(n/1e6);
+  // tên trường + địa chỉ: cắt 2 kiểu (cụm 1–2 chữ và cụm dài) rồi ghép với bản vie ở tMix. Trường đã biết và vie đọc đúng y tên thì khỏi đọc.
+  function titleJobs(G, topText){
+    const K=knowledge(), P=parseSchool(topText,K), N=x=>(x||'').normalize('NFC').replace(/\s+/g,' ').trim();
+    if(!CFG.voAll && P.id && N(P.name)===N(K.schools[P.id].full) && N(P.name).split(' ').every(tOk)) return [];      // tên đã lưu mà sai chính tả ("i3ông") thì vie đọc "trùng" cũng không tin
+    return [4,15].flatMap((m,i)=>titleBoxes(G,m).map(b=>({td:i, f:b.f, k:b.k, b})));
+  }
+  function titleText(jobs){          // → {name:[cụm ngắn, cụm dài], addr:[…]}; không thấy nhãn "Trường:" / "Địa Chỉ:" thì bỏ, tin bản vie
+    const T={}, NH={name:/^\W*tr\S{1,4}ng\s*[:;.,]?\s*/i, addr:/^.{0,4}?[đd]\S{1,2}\s*ch\S{1,2}\s*[:;.,]?\s*/i};
+    ['name','addr'].forEach(f=>{ const L=[0,1].map(i=>jobs.filter(j=>j.td===i && j.f===f).sort((a,b)=>a.k-b.k).map(j=>j.vo||'').join(' ').normalize('NFC'));
+      if(L.every(s=>NH[f].test(s))) T[f]=L.map(s=>s.replace(NH[f],'').trim()); });
+    return T;
+  }
   // đọc lại ô gv/tg của 1 ảnh; ghi c.vo[k] (chữ) + c.vop[k] (xác suất ký tự thấp nhất). Trả về số dòng đã đọc
-  async function voNames(it, cells, G, s, set){
+  async function voNames(it, cells, G, s, set, topText){
     const K=knowledge(), known=new Set(K.names.map(n=>n.normalize('NFC'))), jobs=[], seen=new Set();
     ['gv','tg'].forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c);
       const sure=t=>!CFG.voAll && known.has(cleanName(t));
@@ -1111,7 +1184,8 @@ self.onmessage = async e => { const m = e.data;
       const t=cl(c.lines[0]), t2=cl(cells.lop2 && cells.lop2[bi] && cells.lop2[bi].lines.join(''));
       if(!CFG.voAll && /^(\d{1,2}A\d{1,2}|\d[.\/]\d{1,2})$/.test(t) && t===t2) return;
       jobs.push({c, k:0, b:c.boxes[0]}); });
-    if(!jobs.length) return 0;
+    const td=titleJobs(G, topText);
+    if(!jobs.length && !td.length) return 0;
     const show=()=>set(VO.stage==='tai' ? `Đang tải bộ đọc tên VietOCR… ${Math.min(mb(VO.got),mb(VO.total))}/${mb(VO.total)} MB (chỉ lần đầu)` : 'Đang khởi động bộ đọc tên VietOCR…', 95);
     if(VO.stage!=='on'){ VO.onProg=show; show(); it.canSkip=true; paintStatus(it); }
     try{ await Promise.race([getVO(), new Promise((_,rej)=>{ it._skip=()=>rej(new Error('skip')); })]); }
@@ -1119,9 +1193,29 @@ self.onmessage = async e => { const m = e.data;
     // nới mép trái 4 px: box bắt đầu ở c.x0+5 nên chữ sát đường kẻ mất nét đầu ("Bùi" → "3ùi"). Nới 5 px thì dính vệt đường kẻ.
     // CHỈ cho VietOCR: lich3 và ảnh lưu lên cloud giữ cách cắt cũ, vì lich được dạy bằng ảnh cắt như vậy.
     jobs.forEach(j=>j.cv=lineCanvas(G,{...j.b, x0:j.b.x0-4},s));
-    await voRead(jobs, (d,n)=>set(`Đang đọc lại tên, lớp ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
+    td.forEach(j=>j.cv=lineCanvas(G,j.b,s));
+    await voRead([...td, ...jobs], (d,n)=>set(`Đang đọc lại tên, lớp ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
     jobs.forEach(j=>{ const c=j.c; c.vo=c.vo||c.lines.map(()=>null); c.vop=c.vop||c.lines.map(()=>null); c.vo[j.k]=j.vo; c.vop[j.k]=Math.round(j.p*1000)/1000; });
+    if(td.length) it._td=titleText(td);
     return jobs.length;
+  }
+  // Dòng "Trường: … | Địa Chỉ: …" ngay trên hàng tiêu đề cột: cắt từng cụm ~4–5 chữ cho VietOCR (dòng dài bị ép còn 512 px thì đọc sai)
+  function titleBoxes(G, max){
+    const L=G.bands[0].above, hb=G.bands[0].y1-G.bands[0].y0, up=G.hl.filter(l=>l.b<L.a-8).pop(); if(!up) return [];
+    const y0=up.b+2, y1=L.a-2, H=y1-y0+1, m=Math.max(2,Math.round(0.08*H)); if(H<8 || H>2.5*hb) return [];      // không thấy đường kẻ trên của dòng này → để vie đọc
+    const col=x=>{ let n=0; for(let y=y0;y<=y1;y++) n+=G.dark[y*G.W+x]; return n; }, cells=[]; let a=0, x=0;
+    for(;x<=G.W;x++) if(x===G.W || col(x)>=0.9*H){ if(x-a>H*3) cells.push([a+m,x-1-m]); a=x+1; }
+    const out=[];
+    cells.slice(0,2).forEach(([cx0,cx1],i)=>{
+      const rows=[]; for(let y=y0;y<=y1;y++){ let n=0; for(let q=cx0;q<=cx1;q++) n+=G.dark[y*G.W+q]; if(n && n<0.6*(cx1-cx0)) rows.push(y); }
+      if(!rows.length) return; const ty0=rows[0], ty1=rows[rows.length-1], h=ty1-ty0+1; if(h<6) return;
+      const xs=[]; for(let q=cx0;q<=cx1;q++){ for(let y=ty0;y<=ty1;y++) if(G.dark[y*G.W+q]){ xs.push(q); break; } }
+      const words=groupRuns(xs, Math.max(2,Math.round(h*0.2))); let cur=null, k=0;
+      words.forEach(w=>{ if(cur && w.a-cur.x1<1.5*h && w.b-cur.x0<=max*h) cur.x1=w.b; else { if(cur) out.push(cur); cur={f:i?'addr':'name', k:k++, x0:w.a, x1:w.b, y0:ty0, y1:ty1}; } });
+      if(cur) out.push(cur);
+    });
+    // vệt đường kẻ dọc còn sót ở mép ô (mảnh, cao gần hết dòng) không phải chữ
+    return out.filter(b=>b.x1-b.x0>=0.22*(b.y1-b.y0)).map(b=>({...b, x0:b.x0-Math.round(0.15*(b.y1-b.y0)), x1:b.x1+Math.round(0.15*(b.y1-b.y0))}));
   }
   function wordsOf(data){
     if(data.words && data.words.length) return data.words;
@@ -1326,7 +1420,7 @@ self.onmessage = async e => { const m = e.data;
     // B4: cột tên đọc lại bằng VietOCR (chỉ dòng lich3 chưa ra đúng y một tên đã biết)
     it.voN=0; it.voNote=''; it.voVer='';
     if(opt.vo!==false && voOn()){
-      try{ it.voN=await voNames(it, cells, G, s, set); if(it.voN) it.voVer=VO.ver; }
+      try{ it._td=null; it.voN=await voNames(it, cells, G, s, set, topText); if(it.voN) it.voVer=VO.ver; }
       catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên và lớp đọc bằng lich3';
         else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên và lớp đọc bằng lich3'; console.warn('VietOCR:', e); } }
     }
@@ -1334,7 +1428,7 @@ self.onmessage = async e => { const m = e.data;
     const reds=bands.map(b=>redCols.reduce((a,c)=>a+redCount(G,b,c),0));
     const redThr = Math.max(25, 0.004*median(bands.map(b=>b.y1-b.y0))*G.W/4);
     set('Đang sửa lỗi…', 97);
-    it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel, vo:Object.fromEntries(['lop','gv','tg'].map(f=>[f,(cells[f]||[]).map(c=>c&&c.vo||null)]))};
+    it._debug={cols:G.cols, heads:heads.map(h=>h.join(' ')), idx, top:topText, td:it._td||null, cells:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&c.lines.join(' / '))])), raw:Object.fromEntries(Object.entries(cells).map(([f,a])=>[f,a.map(c=>c&&(c.raw||c.lines).join(' / '))])), lineModel:it.lineModel, vo:Object.fromEntries(['lop','gv','tg'].map(f=>[f,(cells[f]||[]).map(c=>c&&c.vo||null)]))};
     parse(it, bands, cells, reds.map(r=>r>=redThr), topText);
     it._ctx={G, cells, bands, s};
     it.done=true; it.prog=100; it._tDone=Date.now();
@@ -1350,7 +1444,48 @@ self.onmessage = async e => { const m = e.data;
   function dmy(m){ const d=+m[1], mo=+m[2], y=+m[3]; if(d<1||d>31||mo<1||mo>12) return null; const dt=new Date(y,mo-1,d); return dt.getDate()===d ? dt : null; }
   const monday = dt => addDays(dt, -((dt.getDay()+6)%7));
 
-  function parseSchool(topText, K){
+  // Ghép tên trường / địa chỉ: t = bản vie (cả dòng), a = VietOCR cụm ngắn, b = VietOCR cụm dài. Hai bộ đọc sai khác kiểu nhau:
+  // vie hỏng hẳn vài chữ ("i)ông", "Klioe") nhưng giữ dấu tốt; VietOCR đọc đúng chữ nhưng hay lệch dấu ("Khoê", "Tấn").
+  const tNorm = s => (s||'').normalize('NFC').replace(/(<pad>|[.,])+(?=\s|$)/g,',').replace(/TP[.,]?\s*HCM/gi,'TP.HCM').replace(/,(?=\S)/g,', ').replace(/([a-zà-ỹ])\.(?=\S)/g,'$1, ').replace(/(^|\s)[-–—+.]+(?=\s|$)/g,'$1-').replace(/\s+/g,' ').trim();
+  const tBase = w => w.normalize('NFC').toLowerCase().replace(/đ/g,'\u0001').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[,.;:]/g,'');
+  const tOk = w => { const x=w.replace(/[,.;:]+$/,''); return /^\d[\d\/\-]*[A-Z]?$/.test(x) || /^[A-ZĐ.]{1,7}$/.test(x) || x==='-' || (/^[A-Za-zÀ-ỹĐđ]+$/.test(x) && x.slice(1)===x.slice(1).toLowerCase() && vnOk(x)); };
+  function tAlign(A, B){            // chữ của A ứng với chữ nào của B (−1 = không có)
+    const n=A.length, m=B.length, D=Array.from({length:n+1},()=>new Array(m+1).fill(0));
+    const c=(i,j)=>{ const x=tBase(A[i]), y=tBase(B[j]); return x===y ? 0 : Math.min(1.6, 2*lev(x,y)/Math.max(x.length,y.length,1)); };
+    for(let i=0;i<=n;i++) for(let j=0;j<=m;j++) if(i||j) D[i][j]=Math.min(i&&j?D[i-1][j-1]+c(i-1,j-1):1e9, i?D[i-1][j]+0.9:1e9, j?D[i][j-1]+0.9:1e9);
+    const r=new Array(n).fill(-1); let i=n, j=m;
+    while(i&&j){ if(D[i][j]===D[i-1][j-1]+c(i-1,j-1)){ r[--i]=--j; } else if(D[i][j]===D[i-1][j]+0.9) i--; else j--; }
+    return r;
+  }
+  function tMix(t, a, b, K){
+    // dấu gạch nối tách riêng: chữ nào có gạch nối theo sau (ở bất kỳ bản nào) thì ghép lại lúc cuối
+    const cat = s => { const W=[]; tNorm(s).split(' ').filter(Boolean).forEach(w=>{ if(w!=='-') W.push(w); else if(W.length) W[W.length-1]+='\u0002'; }); return W; };
+    const T=cat(t), V=cat(a), U=cat(b), doubt=[], out=[];
+    if(!V.length) return {v:tNorm(t).replace(/[,\s]+$/,''), doubt:[]};
+    const at=tAlign(V,T), au=tAlign(V,U), cut=w=>(w||'').replace(/[,.;:\u0002]+$/,'');
+    V.forEach((w,i)=>{
+      const v=cut(w), x=at[i]<0?'':cut(T[at[i]]), u=au[i]<0?'':cut(U[au[i]]), near=(p,q)=>p && lev(tBase(p),tBase(q))<=Math.max(1,Math.floor(q.length/2));
+      let r=v, sure=x===v;
+      if(!sure && x && tBase(x)===tBase(v)){       // cùng chữ, khác dấu → bản nhiều dấu hơn; bằng nhau thì theo vie
+        r = x.toLowerCase()===v.toLowerCase() ? v : x===u && tOk(x) ? x : !tOk(x) ? v : !tOk(v) || nDia(x)>=nDia(v) ? x : v;
+        sure = u===r || x.toLowerCase()===v.toLowerCase();
+      }else if(!sure){
+        const bad=!tOk(x);
+        if(x && x===u && tOk(x)){ r=x; sure=false; }
+        else if(!tOk(v) && near(u,v) && tOk(u)){ r=u; }
+        else if(!tOk(v) && near(x,v) && tOk(x)){ r=x; }
+        else if(!tOk(v) && /[^A-Za-zÀ-ỹĐđ]/.test(v) && near(u,v)) r=u;
+        else sure = tOk(v) && u===v && bad;          // hai lần VietOCR giống nhau, vie ra chữ vô nghĩa
+      }
+      // chữ vẫn sai chính tả ("Khoề") mà tên / địa chỉ trường đã lưu có đúng một chữ cùng gốc ("Khoẻ") → lấy chữ đó, vẫn nhắc xem lại
+      if(!tOk(r) && K){ const L=[...new Set(Object.values(K.schools).flatMap(S=>((S.full||'')+' '+(S.addr||'')).split(/[\s,]+/)).filter(q=>tBase(q)===tBase(r) && tOk(q)))]; if(L.length===1) r=L[0]; }
+      const all=[w, at[i]<0?'':T[at[i]], au[i]<0?'':U[au[i]]], comma=all.some(q=>/,/.test(q)), dash=all.some(q=>/\u0002/.test(q));
+      if(!sure) doubt.push(r);
+      out.push(r+(dash ? ' -' : comma ? ',' : ''));
+    });
+    return {v:out.join(' ').replace(/,\s*-/g,' -').replace(/[,\s]+$/,'').replace(/^[-,\s]+/,''), doubt};
+  }
+  function parseSchool(topText, K, td){
     let name='', addr='';
     topText.normalize('NFC').split(/\n+/).forEach(line=>{
       const u=unacc(line).toLowerCase();
@@ -1358,14 +1493,21 @@ self.onmessage = async e => { const m = e.data;
       if(mt && !name){ const st=mt.index+mt[0].length, en=(md&&md.index>mt.index)?md.index:line.length; name=line.slice(st,en).replace(/[|_]/g,' ').replace(/\s+/g,' ').trim(); }
       if(md && !addr){ addr=line.slice(md.index+md[0].length).replace(/[|_]/g,' ').replace(/\s+/g,' ').trim(); }
     });
+    // td = VietOCR đọc lại (titleText): ghép với bản vie; so trường đã biết bằng cả bản vie lẫn bản ghép
+    const vie=[name,addr], doubt={name:[],addr:[]};
+    if(td && td.name){ const m=tMix(name,...td.name,K); name=m.v; doubt.name=m.doubt; }
+    if(td && td.addr){ const m=tMix(addr,...td.addr,K); addr=m.v; doubt.addr=m.doubt; }
+    if(!(td && td.name)) name=name.replace(/\s+[-–.]{1,3}\s*(?=\S)/g,' - ');      // "2 -.An Lạc" → "2 - An Lạc"
+    if(!(td && td.name)) doubt.name=name.split(' ').filter(w=>w!=='-' && !tOk(w));
+    if(!(td && td.addr)) doubt.addr=addr.split(' ').filter(w=>w && !tOk(w));
     let id=null, sBest=0;
-    Object.entries(K.schools).forEach(([sid,S])=>{
+    [[name,addr], ...(td ? [vie] : [])].forEach(([name,addr])=>Object.entries(K.schools).forEach(([sid,S])=>{
       let ns=Math.max(sim(name,S.full||''), sim(name,S.name||'')); const as=addr&&S.addr? sim(addr,S.addr):null;
       const kn=key(name), kf=key(S.full||S.name||''); if(kn.split(' ').length>=3 && kf.split(' ').length>=3 && (kn.startsWith(kf)||kf.startsWith(kn))) ns=Math.max(ns,0.9);
       const v = as===null ? ns*0.9 : (name ? 0.6*ns+0.4*as : as*0.9);
-      if(v>sBest){ sBest=v; id=sid; } });
+      if(v>sBest){ sBest=v; id=sid; } }));
     if(sBest<0.75) id=null;
-    return {id, name, addr, score:sBest};
+    return {id, name, addr, score:sBest, doubt};
   }
 
   function dedupTail(s){
@@ -1472,7 +1614,7 @@ self.onmessage = async e => { const m = e.data;
     const txt = (f,bi) => cells[f] && cells[f][bi] ? cells[f][bi].lines.join('\n') : '';
     const conf = (f,bi) => cells[f] && cells[f][bi] ? cells[f][bi].conf : 100;
     // trường + tuần
-    const school = parseSchool(topText, K);
+    const school = parseSchool(topText, K, it._td);
     const topDates=[...topText.matchAll(DATE_RE)].map(dmy).filter(Boolean);
     let wkStart = topDates.length ? monday(topDates[0]) : null;
     const wkTop = !!wkStart;
@@ -1482,7 +1624,8 @@ self.onmessage = async e => { const m = e.data;
       const top=Object.entries(cnt).sort((a,b)=>(b[1]-a[1]) || (a[0]<b[0]?-1:1))[0];
       if(top) wkStart = parseD(top[0]);
     }
-    it.school = { sel: school.id || '__new', name: school.name, addr: school.id ? (K.schools[school.id].addr||school.addr) : school.addr, score: school.score };
+    it.school = { sel: school.id || '__new', name: school.name, addr: school.id ? (K.schools[school.id].addr||school.addr) : school.addr, score: school.score,
+      full: school.id ? K.schools[school.id].full : '', ocr:{name:school.name, addr:school.addr}, doubt:school.doubt };   // full = tên của trường đã lưu (sửa được lúc soát)
     it.weekStart = wkStart ? iso(wkStart) : '';
     it.mode = 'replace';
     const sid = school.id;
@@ -1812,11 +1955,12 @@ self.onmessage = async e => { const m = e.data;
       <div class="ic-form">
         <div class="ic-meta">
           <label>Trường<select data-k="sel">${opts}</select></label>
-          ${isNew?`<label>Tên trường mới<input data-k="name" value="${esc(it.school.name)}" placeholder="vd THCS Đoàn Kết"></label>`:''}
-          <label>Địa chỉ<input data-k="addr" value="${esc(it.school.addr)}"></label>
+          <label>${isNew?'Tên trường mới':'Tên trường'}<input data-k="${isNew?'name':'full'}" class="${isNew&&it.school.doubt.name.length?'w':''}" value="${esc(isNew?it.school.name:it.school.full)}" placeholder="vd THCS Đoàn Kết"></label>
+          <label class="rong">Địa chỉ<input data-k="addr" class="${isNew&&it.school.doubt.addr.length?'w':''}" value="${esc(it.school.addr)}"></label>
           <label>Tuần bắt đầu (Thứ 2)<input type="date" data-k="weekStart" value="${esc(it.weekStart)}"></label>
           <label>Nếu tuần này đã có lịch trường này<select data-k="mode"><option value="replace" ${it.mode==='replace'?'selected':''}>Thay bằng lịch mới</option><option value="append" ${it.mode==='append'?'selected':''}>Gộp thêm vào</option></select></label>
         </div>
+        <div class="tdbao" role="status"></div>
         <div class="nmbox" hidden></div>
         ${prevHTML(it)}
         <div class="ic-sum"></div>
@@ -1826,7 +1970,27 @@ self.onmessage = async e => { const m = e.data;
           ${it.notes.map((n,i)=>`<div class="nrow" data-n="${i}"><input type="date" data-nf="d" value="${esc(n.d)}"><input type="text" data-nf="text" value="${esc(n.text)}"><label><input type="checkbox" data-nf="cancel" ${n.cancel?'checked':''}> Nghỉ</label><button class="del btn sm" data-act="delnote">×</button></div>`).join('')}
           <button class="btn sm" data-act="addnote">＋ Thêm ghi chú</button></div>
       </div></div>`;
-    paintRows(it); paintNames(it); paintSum(it); updSave();
+    paintTruong(it); paintRows(it); paintNames(it); paintSum(it); updSave();
+  }
+  // trường đã có mà tên gần giống tên mới gõ / đọc được (khác số thì là trường khác: "Bình Trị 1" / "Bình Trị 2")
+  function ganGiong(name){
+    const so=s=>key(s).split(' ').filter(w=>/^\d+$/.test(w)).join(), b=Object.entries(A.DATA.schools).map(([id,S])=>[id, so(S.full)===so(name) ? sim(S.full,name) : 0, S]).sort((a,b)=>b[1]-a[1])[0];
+    return b && b[1]>=0.8 ? {id:b[0], S:b[2]} : null;
+  }
+  function paintTruong(it){
+    const el=document.querySelector('#ic'+it.id+' .tdbao'); if(!el) return; const S=it.school, H=[];
+    if(S.sel==='__new'){
+      const g=ganGiong(S.name), d=[...S.doubt.name, ...S.doubt.addr];
+      if(g) H.push(`Gần giống trường đã có: <b>${esc(g.S.full)}</b>. <button class="btn sm" data-act="dungtruong" data-id="${esc(g.id)}">Dùng trường này</button>`);
+      if(d.length) H.push(`So lại với ảnh các chữ: ${[...new Set(d)].map(w=>`<b>${esc(w)}</b>`).join(', ')}`);
+    }else if(key(S.full)!==key((A.DATA.schools[S.sel]||{}).full)) H.push(`Đang đổi tên trường đã lưu <b>${esc(A.DATA.schools[S.sel].full)}</b>. Nếu ảnh là trường khác, chọn lại ở ô Trường.`);
+    el.innerHTML=H.map(h=>`<div>${h}</div>`).join('');
+  }
+  function chonTruong(it, id){
+    const S=it.school; S.sel=id; S.addrEdited=false;
+    if(id==='__new'){ S.name=S.ocr.name; S.addr=S.ocr.addr; }                      // trước đây còn giữ địa chỉ của trường vừa bỏ chọn
+    else { const k=A.DATA.schools[id]||knowledge().schools[id]; S.full=k.full; S.addr=k.addr||''; S.score=1; }
+    applyPrev(it); setView(it,it.view); paintItem(it);
   }
   function paintRows(it){
     const el=document.querySelector('#ic'+it.id+' .rvwrap'); if(!el) return;
@@ -1889,8 +2053,9 @@ self.onmessage = async e => { const m = e.data;
   list.addEventListener('input', e=>{
     const t=e.target, it=getItem(t); if(!it) return;
     if(t.dataset.k){ const k=t.dataset.k;
-      if(k==='sel'){ it.school.sel=t.value; if(t.value!=='__new'){ it.school.addr=knowledge().schools[t.value].addr||''; it.school.score=1; } applyPrev(it); setView(it,it.view); paintItem(it); }
-      else if(k==='name'||k==='addr'){ it.school[k]=t.value; if(k==='addr') it.school.addrEdited=true; }
+      if(k==='sel') chonTruong(it, t.value);
+      else if(k==='name'||k==='full'||k==='addr'){ it.school[k]=t.value; if(k==='addr') it.school.addrEdited=true;
+        t.className=''; it.school.doubt[k==='addr'?'addr':'name']=[]; paintTruong(it); }          // đã sửa tay → bỏ nhắc
       else if(k==='weekStart'){ it.weekStart=t.value; }
       else if(k==='mode') it.mode=t.value;
       return;
@@ -1914,6 +2079,7 @@ self.onmessage = async e => { const m = e.data;
     if(b && it){
       const a=b.dataset.act;
       if(a==='remove'){ it.removed=true; document.getElementById('ic'+it.id).remove(); items=items.filter(x=>x!==it); updSave(); return; }
+      if(a==='dungtruong'){ chonTruong(it, b.dataset.id); return; }
       if(a==='nmok'){ nmDone(it, +b.closest('.nm').dataset.g); return; }
       if(a==='nmall'){ nmDone(it, -1); return; }
       if(a==='view'){ store(b.dataset.v); setView(it, b.dataset.v); paintItem(it); return; }
@@ -2072,24 +2238,30 @@ self.onmessage = async e => { const m = e.data;
     for(const it of ready){
       if(!/^\d{4}-\d{2}-\d{2}$/.test(it.weekStart||'')){ msg.textContent=`Ảnh "${it.name}": chưa có ngày bắt đầu tuần.`; return; }
       if((parseD(it.weekStart).getDay())!==1){ msg.textContent=`Ảnh "${it.name}": ngày bắt đầu tuần phải là Thứ 2.`; return; }
-      if(it.school.sel==='__new' && !it.school.name.trim()){ msg.textContent=`Ảnh "${it.name}": hãy nhập tên trường mới.`; return; }
+      if(!(it.school.sel==='__new' ? it.school.name : it.school.full).trim()){ msg.textContent=`Ảnh "${it.name}": hãy nhập tên trường${it.school.sel==='__new'?' mới':''}.`; return; }
       const badN=it.rows.filter(r=>r.keep && Object.keys(validate(r,it)).length).length;
       if(badN){ if(it.view==='toi') setView(it,'can'); paintItem(it); msg.textContent=`Ảnh "${it.name}": còn ${badN} dòng có ô màu đỏ (sai định dạng hoặc ngày ngoài tuần). Sửa hoặc bỏ tick "Lưu".`; return; }
     }
+    // gõ hẳn tên trường khác vào ô tên của trường đã lưu → dễ là chọn nhầm trường, hỏi lại trước khi đổi tên
+    for(const it of ready){ const S=it.school, o=S.sel!=='__new' && A.DATA.schools[S.sel]; if(o && sim(o.full,S.full)<0.7
+      && !confirm(`Đổi tên trường đã lưu “${o.full}” thành “${S.full.trim()}”?\nLịch các tuần cũ của trường này cũng hiện theo tên mới.\nNếu ảnh là trường khác, bấm Cancel rồi chọn lại ở ô Trường.`)) return; }
     const ov=A.loadOverlay(); ov.schools=ov.schools||{}; ov.weeks=ov.weeks||[];
-    const D=A.DATA; const usedIds={...D.schools};
+    const D=A.DATA; const usedIds={...D.schools, ...(ov.gop||{})};      // mã đã gộp không cấp lại
     const groups={};
     ready.forEach(it=>{
       let sid=it.school.sel;
       if(sid==='__new'){ it._wasNew=true;
         // trường mới trùng tên với ảnh khác cùng đợt?
-        const same=Object.entries(ov.schools).find(([id,S])=>key(S.full)===key(it.school.name));
+        const same=Object.entries({...D.schools, ...ov.schools}).find(([id,S])=>key(S.full)===key(it.school.name));
         sid = same ? same[0] : genId(it.school.name, usedIds);
-        if(!same){ const nm=it.school.name.trim(); const n=Object.keys(usedIds).length;
-          ov.schools[sid]={ name: nm.split(/\s+-\s+/)[0], full: nm, addr: it.school.addr.trim(), color: PALETTE[n%PALETTE.length] }; usedIds[sid]=1; }
+        if(!same){ const nm=it.school.name.replace(/\s+/g,' ').trim(); const n=Object.keys(D.schools).length+Object.keys(ov.schools).filter(k=>!D.schools[k]).length;
+          ov.schools[sid]={ name: A.tenNgan(nm), full: nm, addr: it.school.addr.trim(), color: PALETTE[n%PALETTE.length] }; usedIds[sid]=1; }
         it.school.sel=sid;
-      } else if(it.school.addrEdited && (it.school.addr||'').trim() && it.school.addr.trim()!==(D.schools[sid].addr||'')){
-        ov.schools[sid]={...D.schools[sid], addr:it.school.addr.trim()};
+      } else {
+        const o=ov.schools[sid]||D.schools[sid], full=it.school.full.replace(/\s+/g,' ').trim(), addr=(it.school.addr||'').trim(), N={...o};
+        if(full!==o.full){ N.full=full; if(o.name===A.tenNgan(o.full)) N.name=A.tenNgan(full); }      // tên ngắn tự đặt thì giữ
+        if(it.school.addrEdited && addr) N.addr=addr;
+        if(N.full!==o.full || N.addr!==o.addr) ov.schools[sid]=N;
       }
       const g=groups[it.weekStart+'|'+sid] = groups[it.weekStart+'|'+sid] || {start:it.weekStart, sid, mode:it.mode, sessions:[], notes:[]};
       if(it.mode==='append') g.mode='append';
@@ -2180,13 +2352,13 @@ ${wk}
       let D;
       try{ const box={}; D=new Function('window', await f.text()+'\n;return window.LICH;')(box); }catch(e){ D=null; }
       if(!D || !Array.isArray(D.weeks)){ alert('File này không phải lich_data.js (không thấy window.LICH = {…}).'); return; }
-      const ov=A.loadOverlay(); ov.schools=Object.assign(ov.schools||{}, D.schools||{});
+      const ov=A.loadOverlay(); ov.schools=Object.assign(ov.schools||{}, D.schools||{}); const gop=ov.gop||{}; Object.keys(gop).forEach(k=>{ delete ov.schools[k]; });
       let n=0;
       D.weeks.forEach(w=>{
         const by={}; (w.sessions||[]).forEach(x=>{ const {s:sid,...r}=x; (by[sid]=by[sid]||{sessions:[],notes:[]}).sessions.push(r); });
         (w.notes||[]).forEach(x=>{ const {s:sid,...r}=x; (by[sid]=by[sid]||{sessions:[],notes:[]}).notes.push(r); });
         let ow=ov.weeks.find(x=>x.start===w.start); if(!ow){ ow={start:w.start, end:w.end, schools:{}}; ov.weeks.push(ow); }
-        Object.entries(by).forEach(([sid,v])=>{ ow.schools[sid]=v; n++; });
+        Object.entries(by).forEach(([sid,v])=>{ if(gop[sid]) return; ow.schools[sid]=v; n++; });
       });
       ov.weeks.sort((a,b)=>a.start<b.start?-1:1);
       if(!A.saveOverlay(ov)){ alert('Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?).'); return; }
@@ -2371,7 +2543,7 @@ ${wk}
     document.getElementById('dlCell').onclick=()=>dl(csvCells(),'bao_cao_o.csv');
   }
   window.__bat = { get learned(){ return learnedList; }, get res(){ return batRes; }, get cells(){ return batCells; }, get nTrain(){ return nTrain; }, get nReview(){ return nReview; }, get running(){ return batRunning; } };
-  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, VO, voOn, PHONE };
+  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, parseSchool, tMix, tNorm, titleBoxes, analyze, ganGiong, VO, voOn, PHONE };
 })();
 </script>
 
@@ -2427,9 +2599,10 @@ ${wk}
     const sameUser = user && S.user===user.id, sy = sameUser ? (S.synced||{}) : {}, ss = sameUser ? (S.schools||{}) : {};
     const wk = Object.entries(localMap(ov)).filter(([k,v])=>sy[k]!==hEntry(v)).map(([k])=>k);
     const sc = Object.entries(ov.schools||{}).filter(([id,v])=>ss[id]!==hSchool(v)).map(([id])=>id);
+    const sg = sameUser ? (S.gop||{}) : {}, gp = Object.keys(ov.gop||{}).filter(k=>sg[k]!==ov.gop[k]);      // trường vừa gộp, chưa báo cloud
     const q = A.soatQ ? A.soatQ.load().length : 0;   // kết quả soát chờ đưa lên (giai đoạn 2)
     const img = A.dongQ ? A.dongQ.n : 0;   // ảnh dòng chờ đưa lên (giai đoạn 3) — tính riêng, không cộng vào n
-    return {wk, sc, q, img, n: wk.length + sc.length + q};
+    return {wk, sc, gp, q, img, n: wk.length + sc.length + gp.length + q};
   }
   // lịch tuần/trường đang hiển thị nhưng chưa có trong bản trình duyệt (đến từ lich_data.js)
   function fileEntries(){
@@ -2491,23 +2664,29 @@ ${wk}
       const S = st.load();
       // lần đầu tài khoản này đồng bộ trên trình duyệt này: mục nào cloud đã có thì lấy bản cloud (bản trong trình duyệt có thể cũ)
       const fresh = S.user !== user.id;
-      if(fresh){ S.user = user.id; S.synced = {}; S.schools = {}; S.askedUpload = false; }
-      S.synced = S.synced||{}; S.schools = S.schools||{};
+      if(fresh){ S.user = user.id; S.synced = {}; S.schools = {}; S.gop = {}; S.askedUpload = false; }
+      S.synced = S.synced||{}; S.schools = S.schools||{}; S.gop = S.gop||{};
       // 1) kéo về
       const [rt, rs] = await Promise.all([
         sb.from('lich_tuan').select('week_start,school,sessions,notes,updated_at'),
         sb.from('lich_truong').select('id,info,updated_at')
       ]);
       if(rt.error) throw rt.error; if(rs.error) throw rs.error;
-      const ov = A.loadOverlay(); ov.schools = ov.schools||{}; ov.weeks = ov.weeks||[];
+      const ov = A.loadOverlay(); ov.schools = ov.schools||{}; ov.weeks = ov.weeks||[]; ov.gop = ov.gop||{};
       const loc = localMap(ov); let got = 0, conflict = 0, replaced = 0;
       rt.data.forEach(r=>{
+        if(ov.gop[r.school]) return;                        // trường đã gộp ở máy này: đừng kéo lịch của nó về lại
         const k = r.week_start+'|'+r.school, R = hEntry(r), L = loc[k] ? hEntry(loc[k]) : undefined, Sy = S.synced[k];
         if(L === R){ S.synced[k] = R; return; }
         if(L === undefined || L === Sy || fresh){ if(fresh && L !== undefined) replaced++; setEntry(ov, r.week_start, r.school, r); S.synced[k] = R; got++; return; }
         if(Sy !== undefined && R !== Sy) conflict++;   // cả máy này và nơi khác cùng sửa → giữ bản máy này
       });
+      // trường mà nơi khác đã gộp (info.gop = mã còn giữ): bỏ ở máy này luôn; tuần nào trường kia chưa có thì chuyển lịch sang
+      rs.data.forEach(r=>{ const g = r.info && r.info.gop; if(!g || r.id===g) return;
+        S.gop[r.id] = g; if(ov.gop[r.id] && !ov.schools[r.id]) return;
+        A.gopTruong(ov, r.id, g); got++; });
       rs.data.forEach(r=>{
+        if(ov.gop[r.id]) return;
         const R = hSchool(r.info), L = ov.schools[r.id] ? hSchool(ov.schools[r.id]) : undefined, Sy = S.schools[r.id];
         if(L === R){ S.schools[r.id] = R; return; }
         if(L === undefined || L === Sy || fresh){ ov.schools[r.id] = normSchool(r.info); S.schools[r.id] = R; got++; }
@@ -2526,6 +2705,15 @@ ${wk}
         if(r.error) throw r.error;
         d.wk.forEach(k=>{ S.synced[k] = hEntry(L2[k]); });
       }
+      // trường đã gộp: đánh dấu ở lich_truong trước (để máy khác biết), rồi mới xoá lịch tuần của nó. Lịch chuyển sang trường kia đã lên ở bước trên
+      for(const k of d.gp){
+        const o = rs.data.find(r=>r.id===k), g = ov.gop[k];
+        const r1 = await sb.from('lich_truong').upsert([{user_id:user.id, id:k, info:{...normSchool((o&&o.info)||{name:k, full:k}), gop:g}}], {onConflict:'user_id,id'});
+        if(r1.error) throw r1.error;
+        const r2 = await sb.from('lich_tuan').delete().eq('user_id', user.id).eq('school', k); if(r2.error) throw r2.error;
+        S.gop[k] = g;
+      }
+      Object.keys(ov.gop).forEach(k=>{ delete S.schools[k]; Object.keys(S.synced).forEach(x=>{ if(x.endsWith('|'+k)) delete S.synced[x]; }); });
       // 3) kết quả soát (giai đoạn 2) — id sinh ở trình duyệt nên đẩy lại không bị trùng
       if(A.soatQ){
         const Q = A.soatQ.load();
