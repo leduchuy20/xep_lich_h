@@ -919,7 +919,7 @@
     return latP=(async()=>{
       if(!CFG.modelBase || !/^https?:/.test(CFG.modelBase)) return {};
       try{ const r=await getJSON(CFG.modelBase+'/latest.json'); if(!r.ok) return {}; const j=await r.json(), m=String(j&&j.lich&&j.lich.model||''), d=String(j&&j.vietocr&&j.vietocr.dir||'');
-        return {lich:/^lich\d+$/.test(m)?m:'', vo:/^vietocr\d*$/.test(d)?d:''}; }catch(e){ return {}; }
+        return {lich:/^lich\d+$/.test(m)?m:'', vo:/^vietocr\d*$/.test(d)?d:'', at:String(j&&j.updated_at||'')}; }catch(e){ return {}; }
     })();
   }
   async function latestModel(){
@@ -927,6 +927,12 @@
     // file model phải có thật: tesseract.js gặp 404 không báo lỗi mà treo tới hết 120 s
     try{ return (await getJSON(CFG.modelBase+'/lich/'+m+'.traineddata.gz',{method:'HEAD'})).ok ? m : null; }catch(e){ return null; }
   }
+  // cho hộp ☁: bộ đọc nào đang dùng ở máy này (đã chạy thì lấy đúng bản đang chạy, chưa chạy thì theo latest.json)
+  A.modelInfo = async()=>{
+    const L=await latestInfo(), l=LINE.state==='on' ? LINE.model : L.lich||CFG.lineModel, v=voOn() ? (VO.stage==='on' ? VO.ver : L.vo||CFG.voBase.replace(/\/$/,'').split('/').pop()) : '';
+    if(LINE.state==='tat') return {ten:'bộ đọc cơ bản (vie + eng)'};
+    return {ten:l+(v?' + '+v:''), at:L.at, cu:!!L.at && (l!==L.lich || (!!v && v!==L.vo)), off:!L.at, phone:PHONE, tat:!PHONE && !v};
+  };
   async function getLinePool(){
     if(!linePoolP) linePoolP = (async()=>{
       if(!window.Tesseract) await loadScript(CFG.scriptUrl);
@@ -1196,7 +1202,7 @@ self.onmessage = async e => { const m = e.data;
     td.forEach(j=>j.cv=lineCanvas(G,j.b,s));
     await voRead([...td, ...jobs], (d,n)=>set(`Đang đọc lại tên, lớp ${d}/${n} (VietOCR)…`, 95+Math.round(d/n*2)));
     jobs.forEach(j=>{ const c=j.c; c.vo=c.vo||c.lines.map(()=>null); c.vop=c.vop||c.lines.map(()=>null); c.vo[j.k]=j.vo; c.vop[j.k]=Math.round(j.p*1000)/1000; });
-    if(td.length) it._td=titleText(td);
+    if(td.length){ it._td=titleText(td); it._tb=td.map(({td:i,f,k,b,vo,p})=>({td:i,f,k,b,vo,p})); }      // _tb: để lúc Lưu cắt ảnh dạy lại (titleDong)
     return jobs.length;
   }
   // Dòng "Trường: … | Địa Chỉ: …" ngay trên hàng tiêu đề cột: cắt từng cụm ~4–5 chữ cho VietOCR (dòng dài bị ép còn 512 px thì đọc sai)
@@ -1420,7 +1426,7 @@ self.onmessage = async e => { const m = e.data;
     // B4: cột tên đọc lại bằng VietOCR (chỉ dòng lich3 chưa ra đúng y một tên đã biết)
     it.voN=0; it.voNote=''; it.voVer='';
     if(opt.vo!==false && voOn()){
-      try{ it._td=null; it.voN=await voNames(it, cells, G, s, set, topText); if(it.voN) it.voVer=VO.ver; }
+      try{ it._td=it._tb=null; it.voN=await voNames(it, cells, G, s, set, topText); if(it.voN) it.voVer=VO.ver; }
       catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên và lớp đọc bằng lich3';
         else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên và lớp đọc bằng lich3'; console.warn('VietOCR:', e); } }
     }
@@ -2207,6 +2213,32 @@ self.onmessage = async e => { const m = e.data;
     });
     return jobs.map(j=>({...j, G:X.G, s:X.s}));
   }
+  // Dòng "Trường: … | Địa Chỉ: …" (f = truong / diachi): mỗi cụm chữ VietOCR đã đọc = 1 ảnh, nhãn = đúng đoạn đó trong tên / địa chỉ bạn vừa Lưu.
+  // Chỉ có khi trang phải đọc lại dòng này (trường mới, hoặc tên chưa khớp). bi = null; k = lượt cắt × 100 + thứ tự.
+  const tdKey = s => tBase((s||'').replace(/<pad>/g,'').replace(/[+–—]/g,'-')).replace(/\s+/g,'');
+  function titleGt(js, text){         // chia các chữ của text cho từng cụm, liền nhau, tổng khác biệt nhỏ nhất; cụm nào khác nhiều thì bỏ (null)
+    const W=text.split(' ').filter(Boolean), n=js.length, m=W.length, V=js.map(j=>tdKey(j.vo)), D=Array.from({length:n+1},()=>new Array(m+1).fill(1e9)), P=D.map(r=>r.slice()); D[0][0]=0;
+    for(let i=0;i<n;i++) for(let a=0;a<=m;a++) if(D[i][a]<1e9) for(let b=a;b<=Math.min(m,a+16);b++){ const c=D[i][a]+lev(V[i],tdKey(W.slice(a,b).join(''))); if(c<D[i+1][b]){ D[i+1][b]=c; P[i+1][b]=a; } }
+    let b=0; for(let j=0;j<=m;j++) if(D[n][j]+(m-j)*2<D[n][b]+(m-b)*2) b=j;
+    const out=new Array(n).fill(null), gach=/[-+–—]/, bo=new Set();
+    for(let i=n;i>0;i--){ const a=P[i][b]; let g=W.slice(a,b).join(' '); b=a; const x=tdKey(g), L=Math.max(x.length,V[i-1].length), d=lev(x,V[i-1]);
+      // dấu gạch nằm ở mép cụm mà VietOCR không thấy → không biết nó thuộc cụm nào: bỏ cả hai cụm, đừng dạy nhãn sai
+      const vo=(js[i-1].vo||'').trim(); if(/^-/.test(g) && !gach.test(vo.slice(0,2))){ bo.add(i-1); bo.add(i-2); } if(/-$/.test(g) && !gach.test(vo.slice(-2))){ bo.add(i-1); bo.add(i); }
+      const so=s=>(s.match(/\d+/g)||[]).join('.'); if(!g || (L<4 || (L<6 && so(x)!==so(V[i-1])) ? d>0 : d/L>0.3) || /^(Trường:|Địa|Chỉ:|Địa Chỉ:|-)$/.test(g)) continue;
+      if(/TP[., ]*HCM/.test(g)){ const q=/TP\. ?HCM/.exec(js[i-1].vo); if(!q) continue; g=g.replace(/TP[., ]*HCM/,q[0]); }      // "TP.HCM" hay "TP. HCM": theo ảnh
+      out[i-1]=g; }
+    return out.map((g,i)=>bo.has(i) ? null : g);
+  }
+  function titleDong(it){
+    const X=it._ctx, S=it.school, out=[]; if(!X || !X.G || !X.G.cv || !it._tb || !it._soatId) return out;
+    [['name','truong','Trường: ',it._wasNew?S.name:S.full],['addr','diachi','Địa Chỉ: ',S.addr]].forEach(([f,F,nhan,v])=>{ v=(v||'').normalize('NFC').replace(/\s+/g,' ').trim(); if(!v) return;
+      const e=soatNorm(v)!==soatNorm(S.ocr[f]);
+      [0,1].forEach(i=>{ const js=it._tb.filter(j=>j.td===i && j.f===f).sort((a,b)=>a.k-b.k); if(!js.length) return;
+        titleGt(js, nhan+v).forEach((gt,q)=>{ if(!gt) return; const j=js[q], k=i*100+j.k;
+          out.push({path:`${it._soatId}/t_${F}_${k}.png`, b:j.b, G:X.G, s:X.s, row:{soat_id:it._soatId, week_start:it.weekStart, school:S.sel, f:F, bi:null, k, gt, raw:j.vo||'', vo:j.vo||null, vop:Math.round(j.p*1000)/1000,
+            model:modelTag(it), sim:Math.round(sim(j.vo||'',gt)*1000)/1000, w:j.vo!==gt, e:e && tdKey(j.vo)!==tdKey(gt)}}); }); }); });
+    return out;
+  }
   async function dongEnqueue(jobs){
     if(!jobs.length) return 0;
     try{
@@ -2283,7 +2315,7 @@ self.onmessage = async e => { const m = e.data;
     });
     ov.weeks.sort((a,b)=>a.start.localeCompare(b.start));
     soatEnqueue(ready);   // trước saveOverlay → cùng đợt đồng bộ cloud
-    let dj=[]; try{ dj=ready.flatMap(dongJobs); }catch(e){ console.error('dong', e); }   // ảnh dòng (giai đoạn 3) — cắt sau, chạy nền
+    let dj=[]; try{ dj=ready.flatMap(it=>[...dongJobs(it), ...titleDong(it)]); }catch(e){ console.error('dong', e); }   // ảnh dòng (giai đoạn 3) — cắt sau, chạy nền
     if(!A.saveOverlay(ov)){ msg.textContent='Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?). Hãy dùng nút "Ghi ra lich_data.js".'; }
     const first=Object.values(groups)[0];
     items.forEach(i=>i.saved=true);
@@ -2543,7 +2575,7 @@ ${wk}
     document.getElementById('dlCell').onclick=()=>dl(csvCells(),'bao_cao_o.csv');
   }
   window.__bat = { get learned(){ return learnedList; }, get res(){ return batRes; }, get cells(){ return batCells; }, get nTrain(){ return nTrain; }, get nReview(){ return nReview; }, get running(){ return batRunning; } };
-  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, parseSchool, tMix, tNorm, titleBoxes, analyze, ganGiong, VO, voOn, PHONE };
+  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, parseSchool, tMix, tNorm, titleBoxes, analyze, ganGiong, titleGt, lineCanvas, getVO, voRead, VO, voOn, PHONE };
 })();
 </script>
 
@@ -2809,7 +2841,7 @@ ${wk}
     try{
       const cnt = q => q.then(r=>{ if(r.error) throw r.error; return r.count||0; });
       const base = () => sb.from('lich_dong').select('path', {count:'exact', head:true});
-      const LF = ['date','tiet','mon','pm','lop','gv','tg'];
+      const LF = ['date','tiet','mon','pm','lop','gv','tg','truong','diachi'];
       const [tot, ed, ...per] = await Promise.all([cnt(base()), cnt(base().eq('e', true)), ...LF.map(f=>cnt(base().eq('f', f)))]);
       dongStat = {tot, ed, per: Object.fromEntries(LF.map((f,i)=>[f, per[i]]))};
     }catch(e){ dongStat = null; }
@@ -2863,10 +2895,10 @@ ${wk}
   function dongHTML(){
     const wait = A.dongQ ? A.dongQ.n : 0, D = dongStat;
     if(!D && !wait) return '';
-    const LFN = {date:'Ngày',tiet:'Tiết + giờ',mon:'Môn',pm:'Phòng',lop:'Lớp',gv:'Giáo viên',tg:'Trợ giảng'};
+    const LFN = {date:'Ngày',tiet:'Tiết + giờ',mon:'Môn',pm:'Phòng',lop:'Lớp',gv:'Giáo viên',tg:'Trợ giảng',truong:'Tên trường',diachi:'Địa chỉ'};
     return `<h4>Ảnh dòng để train lại model OCR</h4>
       <div class="cinfo">${D ? `Trên cloud: <b>${D.tot.toLocaleString('vi-VN')}</b> ảnh dòng (đã soát), trong đó <b>${D.ed}</b> dòng bạn phải sửa — loại quý nhất cho train.` : 'Chưa đọc được số ảnh dòng trên cloud.'}${wait ? ` Chờ đưa lên: <b>${wait}</b>.` : ''}
-        Đủ khoảng 500–1.000 dòng mới thì chạy notebook Colab (v8) để train tiếp <code>lich3</code> → model mới.</div>
+        Đủ khoảng 500–1.000 dòng mới thì chạy notebook Colab (v10) để dạy tiếp hai bộ đọc.</div>
       ${D && D.tot ? `<table class="st-t"><tr>${Object.keys(LFN).map(f=>`<th class="n">${LFN[f]}</th>`).join('')}</tr>
         <tr>${Object.keys(LFN).map(f=>`<td class="n">${D.per[f]||0}</td>`).join('')}</tr></table>` : ''}`;
   }
@@ -2882,6 +2914,10 @@ ${wk}
     dlg.querySelector('#cBack').onclick = ()=>{ view = 'main'; dlg.classList.remove('wide'); renderDlg(); };
     dlg.querySelector('#cReload').onclick = loadStats;
     dlg.querySelector('#cClose').onclick = close;
+  }
+  function paintModel(){
+    if(A.modelInfo) A.modelInfo().then(m=>{ const el = dlg.querySelector('#cModel'); if(!el) return; const t = new Date(m.at||NaN);
+      el.innerHTML = `Model đang dùng: <b>${esc(m.ten)}</b>${m.at && !m.cu && !isNaN(t) ? `, cập nhật ${t.getDate()}/${t.getMonth()+1}` : ''}${m.cu ? '. Đã có bản mới: tải lại trang để dùng.' : m.off ? ' (chưa hỏi được bản mới nhất)' : ''}${m.phone ? '. Điện thoại không dùng VietOCR.' : m.tat ? '. VietOCR đang tắt.' : ''}`; }).catch(()=>{});
   }
   bg.addEventListener('click', e=>{ if(e.target===bg) close(); });
   function renderDlg(){
@@ -2932,6 +2968,7 @@ ${wk}
       <div class="cinfo">Tài khoản: <b>${esc(user.email||'')}</b></div>
       <div class="cinfo">Đồng bộ gần nhất: <b>${esc(ago(S.user===user.id && S.lastSync))}</b>${busy?' · đang đồng bộ…':''}</div>
       <div class="cinfo">${d.n ? `<b>${d.n}</b> mục đang chờ đưa lên cloud${d.q ? ` (${d.q} kết quả soát ảnh)` : ''}.` : 'Mọi thay đổi đã ở trên cloud.'}${d.img ? ` <b>${d.img}</b> ảnh dòng (dữ liệu train lại OCR) chờ đưa lên.` : ''}</div>
+      <div class="cinfo" id="cModel">Model đang dùng: …</div>
       ${nf ? `<div class="cinfo"><b>${nf}</b> lịch trường/tuần đang thấy trên trang lấy từ file <code>lich_data.js</code>, chưa có trên cloud.</div>` : ''}
       <div class="cmsg">${esc(lastErr)}</div>
       <div class="crow">
@@ -2945,6 +2982,7 @@ ${wk}
         <button class="btn sm" id="cOut">Đăng xuất</button>
         <button class="btn sm" id="cClose">Đóng</button>
       </div>`;
+    paintModel();
     dlg.querySelector('#cSync').onclick = ()=>sync();
     const up = dlg.querySelector('#cUp'); if(up) up.onclick = ()=>{ const n = materialize(); toast(`Đang đưa ${n} lịch trường/tuần lên cloud…`); };
     dlg.querySelector('#cFile').onclick = ()=>A.writeFile && A.writeFile();
