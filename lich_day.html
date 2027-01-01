@@ -1342,7 +1342,7 @@ self.onmessage = async e => { const m = e.data;
       catch(e){ lastErr=e; }
     }
     if(!best) throw lastErr;
-    return addFaintLines(best, tried);
+    const R=addFaintLines(best, tried); R.it=tried[0].bands.length; return R;      // it = số dòng ở ngưỡng đậm nhất
   }
   // Trong cùng một ảnh có đường kẻ nhạt hơn hẳn các đường khác → ngưỡng được chọn bỏ sót, 2 dòng lịch dính làm một.
   // Lấy thêm đường ngang mà ngưỡng cao hơn thấy: phải mảnh, nằm TRONG bảng (lưới xám dưới bảng thì bỏ), cách đường khác ít nhất nửa dòng.
@@ -1484,6 +1484,15 @@ self.onmessage = async e => { const m = e.data;
         else { c.boxes=[box(a,b)]; c.lines=[old.join(' ')]; }
       }); });
   }
+  // Ảnh thường: lượt đọc cột đôi khi chỉ thấy "(08:00-10:00)", bỏ sót dòng "Tiết 2, 3" ngay trên → thêm dòng đó cho lich3 đọc
+  function thieuTiet(G, bands, cells, idx){
+    const col=G.cols[idx.tiet], seen=new Set(); if(!col) return;
+    (cells.tiet||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c); if(c.lines.length!==1 || !/\d\s*[:.]?\s*\d{2}\D+\d{1,2}\s*[:.]?\s*\d{2}/.test(c.lines[0])) return;
+      const b=c.boxes[0], h=b.y1-b.y0+1, top=Math.max(bands[c.block[0]].y0+1, Math.round(b.y0-1.6*h)), n=[];
+      for(let y=top;y<b.y0-1;y++){ let k=0; for(let x=col.x0+6;x<=col.x1-6;x++) k+=G.dark[y*G.W+x]; n.push(k<0.7*(col.x1-col.x0) ? k : 0); }
+      const i=n.findIndex(v=>v>0); let j=n.length-1; while(j>i && !n[j]) j--; if(i<0 || j-i<0.4*h || n.reduce((p,v)=>p+v,0)<15) return;
+      c.lines=['', c.lines[0]]; c.boxes=[{...b, y0:top+i, y1:top+j}, b]; });
+  }
   async function processItem(it, opt={}){
     const set = (txt, p) => { it.status=txt; if(p!==undefined) it.prog=p; paintStatus(it); };
     set('Đang mở ảnh…', 2); it._t0=Date.now();
@@ -1494,8 +1503,12 @@ self.onmessage = async e => { const m = e.data;
     // Lịch nhiều dòng bị Zalo ép còn cao 2560 px → dòng chỉ cao ~20 px. Mọi khoảng cắt trong trang tính bằng pixel theo ảnh thường
     // (dòng cao ≥ 31 px) → phóng cả ảnh lên cỡ đó rồi tìm bảng lại. Ảnh thường không đi vào nhánh này.
     { const h0=median(G.bands.map(b=>b.y1-b.y0+1)), k=Math.min(3, 42/h0, Math.sqrt(4e7/(G.W*G.H)));
-      if(h0<28 && k>1.2){ set('Ảnh bị thu nhỏ, đang phóng to…', 6); await new Promise(r=>setTimeout(r,20));
-        try{ const Q=analyze(img,k); if(Q.cols.length===G.cols.length && Q.bands.length>=G.bands.length){ G=Q; it.big=k; } }catch(e){ console.warn('Phóng ảnh:', e); } } }
+      // 28–34 px (vd ảnh rộng 1400): chỉ phóng cho các khoảng cắt khỏi ăn vào chữ, còn lại đọc như ảnh thường.
+      if(h0<34 && k>1.2){ set('Ảnh bị thu nhỏ, đang phóng to…', 6); await new Promise(r=>setTimeout(r,20));
+        try{ const Q=analyze(img,k), day=Q.bands[Q.bands.length-1].y1/k+4, trong=G.bands.filter(b=>b.y1<=day).length;
+          // ít dòng hơn chỉ được phép khi phần thiếu nằm DƯỚI bảng (lưới xám, chú giải), tức ngưỡng đậm của ảnh gốc cũng không thấy
+          if(Q.cols.length===G.cols.length && (Q.bands.length>=G.bands.length || (Q.bands.length>=trong && Q.bands.length>=G.it))){ G=Q; if(h0<28) it.big=k; }
+        }catch(e){ console.warn('Phóng ảnh:', e); } } }
     it.W=G.W; it.H=G.H;
     progHook = m => {
       if(/load|initializ/.test(m.status||'')) set('Đang tải bộ đọc chữ… '+Math.round((m.progress||0)*100)+'%');
@@ -1545,6 +1558,7 @@ self.onmessage = async e => { const m = e.data;
       if(ink<15 || y1-y0<6 || x1-x0<4) return;
       c.lines=['']; c.boxes=[{x0:col.x0+5, x1:col.x1-5, y0, y1}]; c.conf=c.avg=0; }));
     if(it.big) inkBoxes(G, bands, cells, idx);
+    else thieuTiet(G, bands, cells, idx);
     // đọc lại từng dòng bằng model fine-tune (lần đọc cột ở trên chỉ dùng để tìm vị trí dòng)
     it.lineModel = '';
     if(LINE.state!=='tat' && LINE.state!=='loi'){
@@ -1771,6 +1785,15 @@ self.onmessage = async e => { const m = e.data;
     const school = parseSchool(topText, K, it._td);
     const topDates=[...topText.matchAll(DATE_RE)].map(dmy).filter(Boolean);
     let wkStart = topDates.length ? monday(topDates[0]) : null;
+    // "Từ ngày 28/12/2026 đến ngày 03/01/2027" mà đọc mất số đầu ("8/12/2026") thì cả tuần lệch → đầu trang phải tự khớp (Thứ 2, cách ngày sau đúng 6 ngày).
+    // Không khớp mà ô ngày trong bảng (ngày đúng với "Thứ X" của chính ô đó) chỉ tuần khác → theo ô ngày; không có ô nào thì theo ngày cuối tuần.
+    if(wkStart && !(topDates[0].getDay()===1 && (!topDates[1] || Math.round((topDates[1]-topDates[0])/864e5)===6))){
+      const cnt={}, da=new Set(); bands.forEach((_,bi)=>{ const c=cells.date && cells.date[bi]; if(!c || da.has(c)) return; da.add(c);
+        const t=txt('date',bi), m=[...t.matchAll(DATE_RE)].map(dmy).filter(Boolean)[0], q=/th[uo]\s*([2-7])/.exec(unacc(t).toLowerCase()); if(m && q && (m.getDay()+6)%7===+q[1]-2){ const k=iso(monday(m)); cnt[k]=(cnt[k]||0)+1; } });
+      const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+      if(top.length && !(top[1] && top[1][1]===top[0][1])) wkStart=parseD(top[0][0]);
+      else if(!top.length && topDates[1] && topDates[1].getDay()===0) wkStart=monday(topDates[1]);
+    }
     const wkTop = !!wkStart;
     if(!wkStart){
       // B0: tuần = tuần có nhiều ngày đọc được nhất (trước: ngày nhỏ nhất → 1 ngày đọc sai kéo lệch cả tuần)
@@ -1842,7 +1865,8 @@ self.onmessage = async e => { const m = e.data;
       // phòng
       const pmTxt=txt('pm',bi).replace(/\s+/g,' ').trim(), pmRaw=pmTxt.replace(/\s/g,'').toUpperCase().replace(/^PMA$/,it.big?'PM4':'PMA'), pmM=/^P[MN]?([0-9OILS|]{1,2})$/.exec(pmRaw);
       if(!pmM && /^PM ?[A-Z]{2,4}$/i.test(pmTxt)) r.pm=pmTxt.toUpperCase().replace(/^PM ?/,'PM ');
-      else if(!pmM && /d[aạ]y|l[oớ]p|online|s[aâ]n/i.test(pmTxt)) r.pm = sim(pmTxt,'day tai lop')>=0.8 ? 'Dạy tại lớp' : pmTxt;
+      else if(!pmM && sim(pmTxt,'day tai lop')>=0.7){ r.pm='Dạy tại lớp'; if(sim(pmTxt,'day tai lop')<0.8) r.fixed.pm='OCR đọc: '+pmTxt; }
+      else if(!pmM && /d[aạ]y|l[oớ]p|online|s[aâ]n/i.test(pmTxt)) r.pm = pmTxt;
       else if(pmM){ const dg=fixDigits(pmM[1]); r.pm='PM'+dg;
         if(dg.length>1){ if(dg[0]===dg[1]) r.pm='PM'+dg[0]; r.flags.pm='OCR đọc "'+pmRaw+'" — kiểm tra số phòng'; }
         else if(r.pm!==pmRaw) r.fixed.pm='OCR đọc: '+pmRaw; } else { r.pm=pmRaw; r.flags.pm='Không đọc được phòng máy'; }
@@ -1926,6 +1950,8 @@ self.onmessage = async e => { const m = e.data;
     // số tiết còn thiếu: lấy theo dòng khác có cùng giờ trong ảnh này
     const byTime={}; rows.forEach(r=>{ if(r.tiet && r.t0 && !r.flags.tiet){ const k=r.t0+'-'+r.t1; byTime[k]=byTime[k]||{}; byTime[k][r.tiet]=(byTime[k][r.tiet]||0)+1; } });
     rows.forEach(r=>{ const k=r.t0+'-'+r.t1; if((!r.tiet || r.flags.tiet) && r.t0 && byTime[k]){ const v=Object.entries(byTime[k]).sort((a,b)=>b[1]-a[1])[0][0]; if(!r.tiet || r.tiet!==v){ r.fixed.tiet='Lấy theo dòng khác cùng giờ '+k+(r.tiet?' (OCR đọc: '+r.tiet+')':''); r.tiet=v; } delete r.flags.tiet; } });
+    // đọc ra số tiết khác hẳn các ô cùng giờ ("Tiết 7, 8, 9" trong khi mọi ô 14:30–16:00 khác là 8, 9) → tô vàng
+    rows.forEach(r=>{ const L=byTime[r.t0+'-'+r.t1]; if(!r.tiet || r.flags.tiet || !L) return; const n=L[r.tiet]||0, m=Math.max(...Object.values(L)); if(m>=3 && n<=m/3) r.flags.tiet='Các ô khác cùng giờ '+r.t0+'–'+r.t1+' là tiết '+Object.entries(L).sort((a,b)=>b[1]-a[1])[0][0]+' — kiểm tra'; });
     // giờ còn thiếu: lấy theo dòng khác cùng tiết trong ảnh này
     const seenT={}; rows.forEach(r=>{ if(r.t0 && !r.flags.t0 && r.tiet){ const k=r.tiet; seenT[k]=seenT[k]||{}; const v=r.t0+'-'+r.t1; seenT[k][v]=(seenT[k][v]||0)+1; } });
     rows.forEach(r=>{ if(!r.t0 && seenT[r.tiet]){ const v=Object.entries(seenT[r.tiet]).sort((a,b)=>b[1]-a[1])[0][0].split('-'); r.t0=v[0]; r.t1=v[1]; delete r.flags.t0; delete r.flags.t1; r.fixed.t0=r.fixed.t1='Không đọc được — lấy giờ của tiết '+r.tiet+' ở dòng khác'; } });
@@ -1965,11 +1991,23 @@ self.onmessage = async e => { const m = e.data;
     const gap = w ? Math.round((parseD(it.weekStart)-parseD(w.start))/864e5) : 99;
     return gap>21 ? null : {...w, same:gap===0};
   }
+  // lịch đã lưu của đúng trường + tuần này có ngày nào mà ảnh không có? → {ngay:[…], n: số tiết} | null
+  function thieuNgay(it, rows){
+    const sid=it.school.sel; if(sid==='__new' || !isDay(it.weekStart)) return null;
+    const w=A.DATA.weeks.find(x=>x.start===it.weekStart), S=w ? w.sessions.filter(x=>x.s===sid) : [], co=new Set([...rows.filter(r=>r.keep).map(r=>r.d), ...it.notes.filter(n=>n.d && (n.text||'').trim()).map(n=>n.d)]);
+    const mat=S.filter(x=>!co.has(x.d)); if(!mat.length || !co.size) return null;
+    // lớp của ngày bị thiếu lại hiện ở một ca MỚI trong ảnh → lịch dời ngày chứ không phải ảnh thiếu ngày: giữ ngày cũ là thành hai ca
+    const cu=new Set(S.map(x=>[x.d,x.t[0],low(x.lop)].join('|'))), moi=new Set(rows.filter(r=>r.keep && !cu.has([r.d,r.t0,low(r.lop)].join('|'))).map(r=>low(r.lop))), doi=[...new Set(mat.filter(x=>moi.has(low(x.lop))).map(x=>x.lop))];
+    return {ngay:[...new Set(mat.map(x=>x.d))].sort(), n:mat.length, co:[...co].sort(), doi};
+  }
+  const tenNgay = L => L.map(d=>A.h.thu(parseD(d))).join(', ');
   function applyPrev(it){
     // gọi lại khi đổi trường / tuần: trả các ô đã bỏ tô vàng về như cũ trước
     it.rows.forEach(r=>{ if(r._pw){ Object.entries(r._pw.flags).forEach(([f,t])=>{ if(!(r._ed&&r._ed[f])){ r.flags[f]=t; delete r.fixed[f]; } }); r._pw.nm.forEach(o=>{ if(!o.done) o.open=true; }); }
       r._pw=null; r._df=null; });
-    it.prev=null; const B = it.noPrev ? null : prevBase(it); if(!B) return;
+    it.prev=null; it.thieu=null; const B = it.noPrev ? null : prevBase(it);
+    if(!it._modeEd && !it.noPrev){ it.mode='replace'; const q=thieuNgay(it, it.rows); if(q && !q.doi.length) it.mode='ngay'; }
+    if(!B) return;
     const wd=d=>(parseD(d).getDay()+6)%7, left=new Set(B.S), hit=new Map();
     const rows=it.rows.filter(r=>r.keep && r._nm && !r.stuck && isDay(r.d));
     const match=(ks,one)=>rows.forEach(r=>{ if(hit.has(r)) return;
@@ -2128,10 +2166,11 @@ self.onmessage = async e => { const m = e.data;
           <label>${isNew?'Tên trường mới':'Tên trường'}<input data-k="${isNew?'name':'full'}" class="${isNew&&it.school.doubt.name.length?'w':''}" value="${esc(isNew?it.school.name:it.school.full)}" placeholder="vd THCS Đoàn Kết"></label>
           <label class="rong">Địa chỉ<input data-k="addr" class="${isNew&&it.school.doubt.addr.length?'w':''}" value="${esc(it.school.addr)}"></label>
           <label>Tuần bắt đầu (Thứ 2)<input type="date" data-k="weekStart" value="${esc(it.weekStart)}"></label>
-          <label>Nếu tuần này đã có lịch trường này<select data-k="mode"><option value="replace" ${it.mode==='replace'?'selected':''}>Thay bằng lịch mới</option><option value="append" ${it.mode==='append'?'selected':''}>Gộp thêm vào</option></select></label>
+          <label>Nếu tuần này đã có lịch trường này<select data-k="mode"><option value="replace" ${it.mode==='replace'?'selected':''}>Thay bằng lịch mới</option><option value="ngay" ${it.mode==='ngay'?'selected':''}>Chỉ thay các ngày có trong ảnh</option><option value="append" ${it.mode==='append'?'selected':''}>Gộp thêm vào</option></select></label>
         </div>
         <div class="tdbao" role="status"></div>
         <div class="nmbox" hidden></div>
+        ${(q=>q?`<div class="pvbox"><b>Ảnh chỉ có ${esc(tenNgay(q.co))}</b>, lịch đã lưu còn ${esc(tenNgay(q.ngay))} (${q.n} tiết). ${it.mode==='ngay'?'Các ngày đó được giữ nguyên. Nếu trung tâm đã bỏ các ngày đó, chọn “Thay bằng lịch mới”.':it.mode==='replace'?`<span style="color:var(--red);font-weight:600">Lưu sẽ xoá các ngày đó${q.doi.length?`, vì có vẻ lịch dời ngày (lớp ${esc(q.doi.slice(0,4).join(', '))})`:''}.</span>`:''}</div>`:'')(thieuNgay(it, it.rows))}
         ${prevHTML(it)}
         <div class="ic-sum"></div>
         <div class="rvwrap"></div>
@@ -2184,10 +2223,11 @@ self.onmessage = async e => { const m = e.data;
   function prevHTML(it){
     const P=it.prev; if(!P) return '';
     const day=x=>{ const d=parseD(x.d); return (d.getDay()===0?'CN':'Thứ '+(d.getDay()+1)); };
-    const li=P.miss.map(x=>`<li class="${isMine({gv:x.gv,tg:(x.tg||[]).join(',')})?'me':''}">${day(x)} ${esc(x.t[0])} · lớp ${esc(x.lop)} · ${esc(x.pm)} · ${esc([x.gv,...(x.tg||[])].filter(Boolean).join(', '))}</li>`).join('');
+    const coN=it.mode==='ngay' ? new Set(it.rows.filter(r=>r.keep).map(r=>r.d)) : null, miss=coN && P.same ? P.miss.filter(x=>coN.has(x.d)) : P.miss;
+    const li=miss.map(x=>`<li class="${isMine({gv:x.gv,tg:(x.tg||[]).join(',')})?'me':''}">${day(x)} ${esc(x.t[0])} · lớp ${esc(x.lop)} · ${esc(x.pm)} · ${esc([x.gv,...(x.tg||[])].filter(Boolean).join(', '))}</li>`).join('');
     const head = P.same ? `Tuần này đã có lịch trường này. So với bản đã lưu: <b>${P.eq}</b> dòng giống hệt, <b>${P.chg}</b> dòng thay đổi, <b>${P.add}</b> dòng mới.`
       : `So với tuần ${ddmm(parseD(P.start))}: <b>${P.eq}</b> dòng giống hệt.`;
-    return `<div class="pvbox">${head}${li?`<details ${P.same||P.miss.length<=5?'open':''}><summary>${P.miss.length} tiết ${P.same?'của bản đã lưu':'của tuần đó'} không thấy trong ảnh này</summary><ul>${li}</ul></details>`:''}</div>`;
+    return `<div class="pvbox">${head}${li?`<details ${P.same||miss.length<=5?'open':''}><summary>${miss.length} tiết ${P.same?'của bản đã lưu':'của tuần đó'} không thấy trong ảnh này</summary><ul>${li}</ul></details>`:''}</div>`;
   }
   // ảnh cắt của tên (cắt 1 lần, nhớ lại)
   function nmPic(it, {r,o}){
@@ -2228,7 +2268,7 @@ self.onmessage = async e => { const m = e.data;
       else if(k==='name'||k==='full'||k==='addr'){ it.school[k]=t.value; if(k==='addr') it.school.addrEdited=true;
         t.className=''; it.school.doubt[k==='addr'?'addr':'name']=[]; paintTruong(it); }          // đã sửa tay → bỏ nhắc
       else if(k==='weekStart'){ it.weekStart=t.value; }
-      else if(k==='mode') it.mode=t.value;
+      else if(k==='mode'){ it.mode=t.value; it._modeEd=true; paintItem(it); }
       return;
     }
     const tr=t.closest('tr[data-r]');
@@ -2359,6 +2399,16 @@ self.onmessage = async e => { const m = e.data;
   dongQ.count();
   const DONG_SF={date:['d'], tiet:['tiet','t0','t1'], mon:['mon'], pm:['pm'], lop:['lop'], gv:['gv'], tg:['tg']};
   // gom việc (đồng bộ, rẻ) ngay lúc bấm Lưu — trước khi đóng màn nhập; cắt ảnh + ghi IndexedDB chạy nền sau
+  // Nhãn để dạy lại = giá trị lúc Lưu. Ô bạn đã sửa thì tin. Ô chưa sửa chỉ lấy khi chắc: hết tô vàng, đúng dạng của cột, và không trái với
+  // một giá trị đúng dạng mà lich3 đọc được (ảnh "28/12/2026" mà nhãn "07/12/2026"). Thà ít ảnh còn hơn dạy nhãn sai.
+  const DANG={date:/^(Thứ [2-7]|Chủ nhật|\d{2}\/\d{2}\/\d{4})$/, tiet:/^(Tiết \d{1,2}(, \d{1,2})*|\(\d{2}:\d{2}-\d{2}:\d{2}\))$/, mon:/^IC3\b.*LV ?\d/, pm:/^(PM ?\d{1,2}|PM [A-ZĐ]{2,4}|Dạy tại lớp|Online.*|Sân.*)$/i,
+    lop:/^((1[0-2]|[1-9])(A|BT)\d{1,2}|\d[.\/]\d{1,2})( \+ ((1[0-2]|[1-9])(A|BT)\d{1,2}|\d[.\/]\d{1,2}))*( .*)?$/};
+  function nhanChac(f, gt, raw, vang, vo){
+    if(vang) return false; const re=DANG[f]; if(!re) return true; if(!re.test(gt)) return false;
+    if(vo && soatNorm(vo).replace(/\s/g,'').toLowerCase()===gt.replace(/\s/g,'').toLowerCase()) return true;      // VietOCR đọc trùng nhãn (lich3 "8.55", đúng là 8.15)
+    const r=soatNorm(raw), so=t=>(f==='date' ? t.replace(/\/\d{4}$/,'') : t).replace(/\D/g,'');      // ngày: chỉ so ngày + tháng, lich3 hay đọc nhầm năm (2022) mà nhãn vẫn đúng
+    return !(re.test(r) && so(r)!==so(gt));
+  }
   function dongJobs(it){
     const X=it._ctx, O=it._orig; if(!X || !X.G || !X.G.cv || !O || !it._soatId) return [];
     const kept=new Set(it.rows), seen=new Set(), jobs=[];
@@ -2370,8 +2420,9 @@ self.onmessage = async e => { const m = e.data;
         const c=X.cells[f] && X.cells[f][r._bi]; if(!c || seen.has(c) || !c.lines.length || !c.boxes) return; seen.add(c);
         const gts=gtLines(f, rv, c.lines.length); if(!gts) return;   // số dòng chữ trong ô không khớp nhãn → bỏ
         const sf=DONG_SF[f], w=sf.some(x=>r._o.w.includes(x)), e=sf.some(x=>soatNorm(r._o.v[x])!==soatNorm(soatVal(r,x)));
+        const vang=sf.some(x=>r.flags[x]);      // còn vàng lúc Lưu = bạn chưa sửa / chưa bấm Đúng
         c.boxes.forEach((b,k)=>{ const gt=String(gts[k]||'').trim(); if(!gt) return;
-          const raw=String((c.l3||c.lines)[k]||'');
+          const raw=String((c.l3||c.lines)[k]||''); if(!e && !nhanChac(f, gt, raw, vang, c.vo && c.vo[k])){ it._boNhan=(it._boNhan||0)+1; return; }
           jobs.push({path:`${it._soatId}/${r._bi}_${f}_${k}.png`, b, row:{soat_id:it._soatId, week_start:it.weekStart, school:it.school.sel,
             f, bi:r._bi, k, gt, raw, vo:c.vo && c.vo[k] || null, vop:c.vo && c.vo[k] ? c.vop[k] : null, model:modelTag(it), sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
       });
@@ -2399,7 +2450,9 @@ self.onmessage = async e => { const m = e.data;
     [['name','truong','Trường: ',it._wasNew?S.name:S.full],['addr','diachi','Địa Chỉ: ',S.addr]].forEach(([f,F,nhan,v])=>{ v=(v||'').normalize('NFC').replace(/\s+/g,' ').trim(); if(!v) return;
       const e=soatNorm(v)!==soatNorm(S.ocr[f]);
       [0,1].forEach(i=>{ const js=it._tb.filter(j=>j.td===i && j.f===f).sort((a,b)=>a.k-b.k); if(!js.length) return;
-        titleGt(js, nhan+v).forEach((gt,q)=>{ if(!gt) return; const j=js[q], k=i*100+j.k;
+        // chữ trang đã nhắc "So lại với ảnh" mà bạn không sửa dòng này → cụm chứa chữ đó không chắc, bỏ
+        const ngo=e ? [] : ((S.doubt||{})[f]||[]).map(tdKey).filter(Boolean);
+        titleGt(js, nhan+v).forEach((gt,q)=>{ if(!gt || gt.split(' ').some(w=>ngo.includes(tdKey(w)))) return; const j=js[q], k=i*100+j.k;
           out.push({path:`${it._soatId}/t_${F}_${k}.png`, b:j.b, G:X.G, s:X.s, row:{soat_id:it._soatId, week_start:it.weekStart, school:S.sel, f:F, bi:null, k, gt, raw:j.vo||'', vo:j.vo||null, vop:Math.round(j.p*1000)/1000,
             model:modelTag(it), sim:Math.round(sim(j.vo||'',gt)*1000)/1000, w:j.vo!==gt, e:e && tdKey(j.vo)!==tdKey(gt)}}); }); }); });
     return out;
@@ -2442,6 +2495,11 @@ self.onmessage = async e => { const m = e.data;
     // gõ hẳn tên trường khác vào ô tên của trường đã lưu → dễ là chọn nhầm trường, hỏi lại trước khi đổi tên
     for(const it of ready){ const S=it.school, o=S.sel!=='__new' && A.DATA.schools[S.sel]; if(o && sim(o.full,S.full)<0.7
       && !confirm(`Đổi tên trường đã lưu “${o.full}” thành “${S.full.trim()}”?\nLịch các tuần cũ của trường này cũng hiện theo tên mới.\nNếu ảnh là trường khác, bấm Cancel rồi chọn lại ở ô Trường.`)) return; }
+    // "Thay bằng lịch mới" mà ảnh thiếu ngày → hỏi trước khi xoá (gộp mọi ảnh cùng trường + tuần trong lượt này)
+    for(const it of ready){ if(it.mode!=='replace' || it.school.sel==='__new') continue;
+      const cung=ready.filter(o=>o.school.sel===it.school.sel && o.weekStart===it.weekStart); if(cung[0]!==it || cung.some(o=>o.mode!=='replace')) continue;
+      const q=thieuNgay({...it, notes:cung.flatMap(o=>o.notes)}, cung.flatMap(o=>o.rows));
+      if(q && !confirm(`Ảnh chỉ có ${tenNgay(q.co)}. Lưu sẽ XOÁ ${q.n} tiết đã lưu của ${tenNgay(q.ngay)} (${it.school.full.trim()}).${q.doi.length?`\nCó vẻ lịch dời ngày: lớp ${q.doi.slice(0,4).join(', ')} có ca mới trong ảnh.`:''}\n\nOK: vẫn xoá.\nCancel: quay lại, chọn “Chỉ thay các ngày có trong ảnh” để giữ.`)) return; }
     const ov=A.loadOverlay(); ov.schools=ov.schools||{}; ov.weeks=ov.weeks||[];
     const D=A.DATA; const usedIds={...D.schools, ...(ov.gop||{})};      // mã đã gộp không cấp lại
     const groups={};
@@ -2461,7 +2519,7 @@ self.onmessage = async e => { const m = e.data;
         if(N.full!==o.full || N.addr!==o.addr) ov.schools[sid]=N;
       }
       const g=groups[it.weekStart+'|'+sid] = groups[it.weekStart+'|'+sid] || {start:it.weekStart, sid, mode:it.mode, sessions:[], notes:[]};
-      if(it.mode==='append') g.mode='append';
+      if(it.mode==='append' || (it.mode==='ngay' && g.mode!=='append')) g.mode=it.mode;
       it.rows.filter(r=>r.keep).forEach(r=>g.sessions.push({ d:r.d, s:sid, tiet:r.tiet.split(',').map(x=>+x.trim()).filter(Boolean), t:[r.t0,r.t1], mon:r.mon.trim(), pm:r.pm.trim(), lop:r.lop.trim(), gv:r.gv.trim(), tg:r.tg.split(',').map(x=>x.trim()).filter(Boolean), ...(r.dc?{dc:true}:{}) }));
       it.notes.filter(n=>n.d && n.text.trim()).forEach(n=>g.notes.push({s:sid, d:n.d, text:n.text.trim(), ...(n.cancel?{cancel:true}:{})}));
     });
@@ -2469,6 +2527,10 @@ self.onmessage = async e => { const m = e.data;
       let w=ov.weeks.find(x=>x.start===g.start);
       if(!w){ w={start:g.start, end:iso(addDays(parseD(g.start),6)), schools:{}}; ov.weeks.push(w); }
       let ss=g.sessions, nn=g.notes;
+      if(g.mode==='ngay'){
+        const cw=D.weeks.find(x=>x.start===g.start), co=new Set([...ss, ...nn].map(x=>x.d));
+        if(cw){ ss=cw.sessions.filter(x=>x.s===g.sid && !co.has(x.d)).map(A.clean).concat(ss); nn=cw.notes.filter(n=>n.s===g.sid && !co.has(n.d)).concat(nn); ss.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0); }
+      }
       if(g.mode==='append'){
         const cw=D.weeks.find(x=>x.start===g.start);
         const old=cw? cw.sessions.filter(x=>x.s===g.sid).map(A.clean) : [], oldN=cw? cw.notes.filter(n=>n.s===g.sid) : [];
@@ -2742,7 +2804,7 @@ ${wk}
     document.getElementById('dlCell').onclick=()=>dl(csvCells(),'bao_cao_o.csv');
   }
   window.__bat = { get learned(){ return learnedList; }, get res(){ return batRes; }, get cells(){ return batCells; }, get nTrain(){ return nTrain; }, get nReview(){ return nReview; }, get running(){ return batRunning; } };
-  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, parseSchool, tMix, tNorm, titleBoxes, analyze, ganGiong, titleGt, lineCanvas, getVO, voRead, VO, voOn, PHONE };
+  window.__imp = { get items(){ return items; }, exportText, processItem, applyPrev, nameGroups, needRow, isMine, sim, pickName, knowledge, parseSchool, tMix, tNorm, titleBoxes, analyze, ganGiong, titleGt, lineCanvas, getVO, voRead, VO, voOn, PHONE, nhanChac, thieuNgay, dongJobs };
 })();
 </script>
 
