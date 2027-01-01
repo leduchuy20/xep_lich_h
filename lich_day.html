@@ -1270,15 +1270,17 @@ self.onmessage = async e => { const m = e.data;
   async function voNames(it, cells, G, s, set, topText){
     const K=knowledge(), known=new Set(K.names.map(n=>n.normalize('NFC'))), jobs=[], seen=new Set();
     ['gv','tg'].forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c);
-      const sure=t=>!CFG.voAll && known.has(cleanName(t));
+      const sure=t=>!CFG.voAll && !it.big && known.has(cleanName(t));
       if(f==='gv' && sure(c.lines.join(' '))) return;
-      c.boxes.forEach((b,k)=>{ if((c.lines[k] && !/[a-zA-ZÀ-ỹ]/.test(c.lines[k])) || (f==='tg' && sure(c.lines[k]))) return; jobs.push({c,k,b}); }); }));
+      c.boxes.forEach((b,k)=>{ if((!it.big && c.lines[k] && !/[a-zA-ZÀ-ỹ]/.test(c.lines[k])) || (f==='tg' && sure(c.lines[k]))) return; jobs.push({c,k,b}); }); }));
     // cột lớp: chỉ ô mà lich3 không ra đúng dạng, hoặc trái với lần đọc chỉ-chữ-số
     const cl=t=>(t||'').replace(/\s/g,'').toUpperCase();
     (cells.lop||[]).forEach((c,bi)=>{ if(!c || seen.has(c)) return; seen.add(c); if(c.boxes.length!==1 || c.lines.length!==1) return;
       const t=cl(c.lines[0]), t2=cl(cells.lop2 && cells.lop2[bi] && cells.lop2[bi].lines.join(''));
-      if(!CFG.voAll && /^(\d{1,2}A\d{1,2}|\d[.\/]\d{1,2})$/.test(t) && t===t2) return;
+      if(!CFG.voAll && !it.big && /^(\d{1,2}A\d{1,2}|\d[.\/]\d{1,2})$/.test(t) && t===t2) return;
       jobs.push({c, k:0, b:c.boxes[0]}); });
+    // ảnh bị thu nhỏ: lich3 (quen chữ nét) đọc hỏng cả cột mã → VietOCR đọc hết
+    if(it.big) ['date','tiet','mon','pm'].forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c); c.boxes.forEach((b,k)=>jobs.push({c,k,b})); }));
     const td=titleJobs(G, topText);
     if(!jobs.length && !td.length) return 0;
     const show=()=>set(VO.stage==='tai' ? `Đang tải bộ đọc tên VietOCR… ${Math.min(mb(VO.got),mb(VO.total))}/${mb(VO.total)} MB (chỉ lần đầu)` : 'Đang khởi động bộ đọc tên VietOCR…', 95);
@@ -1323,10 +1325,10 @@ self.onmessage = async e => { const m = e.data;
     const out=[]; arr.forEach(v=>{ const l=out[out.length-1]; if(l && v-l.b<=gap) l.b=v; else out.push({a:v,b:v}); }); return out;
   }
   // ảnh qua Zalo bị thu nhỏ → đường kẻ nhạt: thử vài ngưỡng, chọn ngưỡng cho bảng nhiều dòng nhất
-  function analyze(img){
-    const W=img.naturalWidth, H=img.naturalHeight;
+  function analyze(img, k=1){
+    const W=Math.round(img.naturalWidth*k), H=Math.round(img.naturalHeight*k);
     const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
-    const cx=cv.getContext('2d',{willReadFrequently:true}); cx.fillStyle='#fff'; cx.fillRect(0,0,W,H); cx.drawImage(img,0,0);
+    const cx=cv.getContext('2d',{willReadFrequently:true}); cx.fillStyle='#fff'; cx.fillRect(0,0,W,H); cx.imageSmoothingQuality='high'; cx.drawImage(img,0,0,W,H);
     const P=cx.getImageData(0,0,W,H).data, N=W*H, lum=new Uint8Array(N), red=new Uint8Array(N);
     for(let i=0,j=0;i<N;i++,j+=4){
       const r=P[j],g=P[j+1],b=P[j+2];
@@ -1442,13 +1444,58 @@ self.onmessage = async e => { const m = e.data;
   }
 
   /* ---------- 2. Đọc ảnh ---------- */
+  // Ảnh bị thu nhỏ, sau khi VietOCR đọc xong: cột mã lấy chữ VietOCR; cột tên và lớp giữ VietOCR ở c.vo, còn bản để đối chiếu
+  // là lượt đọc cột bằng vie / eng (lich3 ra rác, đối chiếu với nó thì ô nào cũng tô vàng). c.l3 = chữ lich3, để ghi thống kê như cũ.
+  function bigPick(cells){
+    const seen=new Set();
+    ['date','tiet','mon','pm','lop','gv','tg'].forEach(f=>(cells[f]||[]).forEach(c=>{ if(!c || seen.has(c) || !c.vo) return; seen.add(c); c.l3=c.lines.slice();
+      if(f==='lop') c.lines=c.lines.map((t,k)=>(c.raw&&c.raw[k])||'');            // rỗng thì để rỗng: thay bằng chữ VietOCR là nó tự khớp với chính nó
+      else if(f==='gv'||f==='tg') c.lines=c.lines.map((t,k)=>((c.raw&&c.raw[k])||c.vo[k]||t));
+      else { c.lines=c.lines.map((t,k)=>c.vo[k]||t); c.conf=Math.min(...c.vop.map(p=>p===null?100:p*100)); } }));
+  }
+  // Ảnh bị thu nhỏ: ô "Tiết 3, 4 / (09:15-10:45)" lặp lại nhiều lần trong ảnh → ô đọc lệch một hai số thì so với các ô khác.
+  // Khung = số tiết liền nhau + giờ chẵn 5 phút, dài 30–60 phút mỗi tiết. Chỉ tự sửa khi có đúng một khung gần nhất, còn lại tô vàng.
+  function bigSlots(tiet){
+    const U=[...new Set(tiet.filter(c=>c && c.vo && c.lines.length))], lien=t=>t.length>0 && t.every((n,i)=>n>=1 && n<=15 && (!i || n===t[i-1]+1));
+    const P=U.map(c=>{ const so=(c.lines[0]||'').match(/\d{1,2}/g)||[], d=c.lines.slice(1).join('').replace(/\D/g,''); return {c, t:so.map(Number), d:d.length===8?d:'', p:Math.min(...c.vop.map(v=>v===null?0:v))}; });
+    const ok=x=>{ if(!lien(x.t) || !x.d) return false; const m=i=>+x.d.slice(i,i+2), a=m(0)*60+m(2), b=m(4)*60+m(6), n=x.t.length; return m(2)<60 && m(6)<60 && a%5===0 && b%5===0 && a>=360 && b<=1320 && b-a>=30*n && b-a<=60*n; };
+    const S={}; P.filter(ok).forEach(x=>{ const k=x.t.join()+'|'+x.d; (S[k]=S[k]||{t:x.t, d:x.d, n:0}).n++; }); const L=Object.values(S);
+    const dau=x=>L.some(y=>y.t[0]===x.t[0] && y.t.length!==x.t.length && y.d.slice(0,4)===x.d.slice(0,4)), cuoi=x=>L.some(y=>y.t[y.t.length-1]===x.t[x.t.length-1] && y.t.length!==x.t.length && y.d.slice(4)===x.d.slice(4));
+    P.forEach(x=>{ const c=x.c, goc=c.lines.join(' '), ghi=q=>{ c.lines=['Tiết '+q.t.join(', '), '('+q.d.replace(/(..)(..)(..)(..)/,'$1:$2-$3:$4')+')']; c.conf=100; };
+      if(ok(x)){ const q=S[x.t.join()+'|'+x.d]; ghi(x); if(q.n<2 && !(dau(x) && cuoi(x)) && x.p<0.8) c.slot={flag:'Chỉ thấy khung giờ này một lần trong ảnh (OCR đọc: '+goc+')'}; return; }
+      const xa=q=>{ const a=x.t.join(), b=q.t.join(); let n=a===b?0:a.length===b.length?[...a].filter((ch,i)=>ch!==b[i]).length:2; if(!x.d) n+=3; else for(let i=0;i<8;i++) if(x.d[i]!==q.d[i]) n++; return n; };
+      const R=L.map(q=>({q, n:xa(q)})).sort((a,b)=>a.n-b.n || b.q.n-a.q.n), r=R[0]; if(!r || r.n>4){ c.slot={flag:'Không đọc rõ tiết / giờ (OCR đọc: '+goc+')'}; return; }
+      ghi(r.q); const ro=r.n<=2 && r.q.n>=2 && (!R[1] || R[1].n>=r.n+2); c.slot={[ro?'fixed':'flag']:(ro?'Theo các ô khác trong ảnh':'Đoán theo ô gần giống nhất')+' (OCR đọc: '+goc+')'}; });
+  }
+  // Ảnh bị thu nhỏ: lượt OCR cột hay bỏ sót dòng chữ hoặc dính tam giác xanh của Excel ở góc ô → tự tìm dòng chữ bằng nét mực.
+  // Cột tiết luôn có 2 dòng ("Tiết 1, 2" / "(07:15-08:45)") gần như chạm nhau: cắt ở chỗ ít mực nhất quanh giữa.
+  function inkBoxes(G, bands, cells, idx){
+    ['tiet','mon','pm','lop','gv','tg'].forEach(f=>{ const col=G.cols[idx[f]], seen=new Set(); if(!col || !cells[f]) return;
+      cells[f].forEach(c=>{ if(!c || seen.has(c)) return; seen.add(c);
+        const y0=bands[c.block[0]].y0+1, y1=bands[c.block[c.block.length-1]].y1-1, x0=col.x0+(f==='gv'||f==='tg'?4:12), x1=col.x1-6, n=[];
+        for(let y=y0;y<=y1;y++){ let k=0; for(let x=x0;x<=x1;x++) k+=G.dark[y*G.W+x]; n.push(k<0.7*(x1-x0) ? k : 0); }
+        let a=n.findIndex(v=>v>1), b=n.length-1; while(b>a && n[b]<=1) b--;
+        const ink=n.reduce((p,v)=>p+v,0), old=c.lines.filter(t=>/[0-9A-Za-zÀ-ỹ]/.test(t));
+        if(a<0 || ink<15 || b-a<6){ if(f!=='tg' || !old.length){ c.lines=[]; c.boxes=[]; } return; }
+        if(f==='tg' && old.length>1) return;             // nhiều trợ giảng: lượt đọc cột đã tách dòng
+        const box=(p,q)=>({x0:col.x0+5, x1:col.x1-5, y0:y0+p, y1:y0+q}), h=b-a+1;
+        if(f==='tiet' && h>=24){ let m=a+Math.round(h*.35); for(let y=m;y<=a+Math.round(h*.65);y++) if(n[y]<n[m]) m=y;
+          c.boxes=[box(a,m-1), box(m,b)]; c.lines=c.lines.length===2 ? c.lines : ['','']; }
+        else { c.boxes=[box(a,b)]; c.lines=[old.join(' ')]; }
+      }); });
+  }
   async function processItem(it, opt={}){
     const set = (txt, p) => { it.status=txt; if(p!==undefined) it.prog=p; paintStatus(it); };
     set('Đang mở ảnh…', 2); it._t0=Date.now();
     const img = await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('Không mở được ảnh.')); im.src=it.url; });
     set('Đang tìm bảng…', 5);
     await new Promise(r=>setTimeout(r,20));
-    const G = analyze(img);
+    let G = analyze(img); it.big=0; it.wImg=G.W;
+    // Lịch nhiều dòng bị Zalo ép còn cao 2560 px → dòng chỉ cao ~20 px. Mọi khoảng cắt trong trang tính bằng pixel theo ảnh thường
+    // (dòng cao ≥ 31 px) → phóng cả ảnh lên cỡ đó rồi tìm bảng lại. Ảnh thường không đi vào nhánh này.
+    { const h0=median(G.bands.map(b=>b.y1-b.y0+1)), k=Math.min(3, 42/h0, Math.sqrt(4e7/(G.W*G.H)));
+      if(h0<28 && k>1.2){ set('Ảnh bị thu nhỏ, đang phóng to…', 6); await new Promise(r=>setTimeout(r,20));
+        try{ const Q=analyze(img,k); if(Q.cols.length===G.cols.length && Q.bands.length>=G.bands.length){ G=Q; it.big=k; } }catch(e){ console.warn('Phóng ảnh:', e); } } }
     it.W=G.W; it.H=G.H;
     progHook = m => {
       if(/load|initializ/.test(m.status||'')) set('Đang tải bộ đọc chữ… '+Math.round((m.progress||0)*100)+'%');
@@ -1497,6 +1544,7 @@ self.onmessage = async e => { const m = e.data;
       for(let y=b.y0+my;y<=b.y1-my;y++) for(let x=col.x0+4;x<=col.x1-4;x++) if(G.dark[y*G.W+x]){ ink++; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
       if(ink<15 || y1-y0<6 || x1-x0<4) return;
       c.lines=['']; c.boxes=[{x0:col.x0+5, x1:col.x1-5, y0, y1}]; c.conf=c.avg=0; }));
+    if(it.big) inkBoxes(G, bands, cells, idx);
     // đọc lại từng dòng bằng model fine-tune (lần đọc cột ở trên chỉ dùng để tìm vị trí dòng)
     it.lineModel = '';
     if(LINE.state!=='tat' && LINE.state!=='loi'){
@@ -1515,7 +1563,7 @@ self.onmessage = async e => { const m = e.data;
     // B4: cột tên đọc lại bằng VietOCR (chỉ dòng lich3 chưa ra đúng y một tên đã biết)
     it.voN=0; it.voNote=''; it.voVer='';
     if(opt.vo!==false && voOn()){
-      try{ it._td=it._tb=null; it.voN=await voNames(it, cells, G, s, set, topText); if(it.voN) it.voVer=VO.ver; }
+      try{ it._td=it._tb=null; it.voN=await voNames(it, cells, G, s, set, topText); if(it.voN) it.voVer=VO.ver; if(it.big && it.voN){ bigPick(cells); bigSlots(cells.tiet||[]); } }
       catch(e){ if(e.message==='skip') it.voNote='bạn đã bỏ qua VietOCR, tên và lớp đọc bằng lich3';
         else { it.voNote=(/tải|HTTP|fetch|importScripts|network/i.test(e.message||'')?'không tải được VietOCR (mạng?)':'VietOCR không chạy được trên máy này')+', tên và lớp đọc bằng lich3'; console.warn('VietOCR:', e); } }
     }
@@ -1704,6 +1752,17 @@ self.onmessage = async e => { const m = e.data;
     return {v:cleaned, warn:'Tên chưa gặp — kiểm tra lại (giáo viên mới?)', isNew:true};
   }
 
+  // ảnh mờ: số cuối mà eng đọc (S = 5) trái với VietOCR ở đúng cặp số hay lẫn nhau → không tin bên nào
+  const deNham = (eng, vo) => { const a=fixDigits((eng||'').replace(/[^0-9A-Za-z]+$/,'').slice(-1)), b=(vo||'').slice(-1); return a!==b && /^(35|58|56|68|38|89|36)$/.test([a,b].sort().join('')); };
+  // chữ VietOCR đọc ở ô lớp → dạng chuẩn. Mỗi lớp trong lớp ghép ("7.11 + 7.16") chuẩn hoá riêng; "88TS" → 8BT5
+  function lopVO(t, sep){
+    return (t||'').replace(/\s/g,'').toUpperCase().split(/[+÷]/).map(x=>{
+      const m=/^[^\dT]*(\d{1,2}?|T)[B89]T([\dSLIZO])\W*$/.exec(x); if(m) return m[1].replace('T','7')+'BT'+fixDigits(m[2]);
+      x=x.replace(/^[^0-9]+|[^0-9]+$/g,''); if(/A/.test(x)) return x;
+      if(sep) x=x.replace(/[.,:\/]/,sep).replace(/^(\d)(\d)$/,'$1'+sep+'$2');
+      return sep==='/' ? x.replace(/^(\d)[1I|L](\d)$/,'$1/$2') : x;        // dấu gạch bị đọc thành số 1: "517" → 5/7
+    }).join('+');
+  }
   function parse(it, bands, cells, reds, topText){
     const K = knowledge();
     const txt = (f,bi) => cells[f] && cells[f][bi] ? cells[f][bi].lines.join('\n') : '';
@@ -1726,13 +1785,14 @@ self.onmessage = async e => { const m = e.data;
     const sid = school.id;
 
     // kiểu tên lớp của trường này: 8A7 hay 3.6 / 4/7
-    let nA=0,nDot=0,nSl=0; bands.forEach((_,bi)=>{ const t=txt('lop',bi); if(/\dA\d/i.test(t)) nA++; else if(/\d\.\d/.test(t)) nDot++; else if(/\d\/\d/.test(t)) nSl++; });
+    let nA=0,nDot=0,nSl=0; bands.forEach((_,bi)=>{ const q=cells.lop&&cells.lop[bi], t=it.big&&q&&q.vo&&q.vo[0]||txt('lop',bi); if(/\dA\d/i.test(t)) nA++; else if(/\d\.\d/.test(t)) nDot++; else if(/\d\/\d/.test(t)) nSl++; });
     const lopSep = nA>=nDot+nSl ? null : (nSl>nDot ? '/' : '.');
     const rows=[]; let prevDate='';
     bands.forEach((b,bi)=>{
       const tRaw=txt('tiet',bi), lRaw=txt('lop',bi);
-      if(!/\d/.test(tRaw) && !/\d/.test(lRaw)) return;          // không phải dòng dữ liệu
-      if(!/ti[eéêếệè3]t|\d{1,2}\s*[:.]\s*\d{2}/i.test(tRaw) && !/\d\s*[A.\/,]\s*\d/.test(lRaw)) return;  // dòng ghi chú cuối bảng
+      const lVo=lRaw || (it.big && cells.lop && cells.lop[bi] && cells.lop[bi].vo && cells.lop[bi].vo[0]) || '';
+      if(!/\d/.test(tRaw) && !/\d/.test(lVo)) return;          // không phải dòng dữ liệu
+      if(!/ti[eéêếệè3]t|\d{1,2}\s*[:.]\s*\d{2}/i.test(tRaw) && !/\d\s*[A.\/,]\s*\d/.test(lVo)) return;  // dòng ghi chú cuối bảng
       const r={keep:true, y0:b.y0, y1:b.y1, flags:{}, fixed:{}};
       // ngày
       const dRaw=txt('date',bi), u=unacc(dRaw).toLowerCase();
@@ -1769,6 +1829,8 @@ self.onmessage = async e => { const m = e.data;
       if(!t0){ if(slot){ [t0,t1]=slot; r.fixed.t0=r.fixed.t1='Giờ lấy theo tiết '+r.tiet+' của các tuần trước'; } else { r.flags.t0=r.flags.t1='Không đọc được giờ'; } }
       else if(slot && (slot[0]!==t0 || slot[1]!==t1)) { r.flags.t0='Khác giờ thường lệ của tiết này ('+slot.join('–')+')'; }
       r.t0=t0; r.t1=t1;
+      const sl=cells.tiet && cells.tiet[bi] && cells.tiet[bi].slot;
+      if(sl) ['tiet','t0','t1'].forEach(f=>{ if(sl.flag) r.flags[f]=r.flags[f]||sl.flag; else if(!r.flags[f]) r.fixed[f]=sl.fixed; });
       // môn
       const monRaw=txt('mon',bi).replace(/\n/g,' ');
       let mon=monRaw.toUpperCase().replace(/\s+/g,' ').replace(/\b[1LI|]C\s*3\b/g,'IC3').replace(/\bG\s*S\s*[6GB]\b/g,'GS6').replace(/L\s*V\s*[LI|!]\b/g,'LV1').replace(/L\s*V\s*(\d)/g,'LV$1').replace(/\bSPAR\w*/g,'SPARK').trim();
@@ -1778,12 +1840,14 @@ self.onmessage = async e => { const m = e.data;
       else if(!/^IC3/.test(mon)) r.flags.mon='Môn lạ — kiểm tra';
       r.mon=mon; r._monRaw=monRaw;
       // phòng
-      const pmTxt=txt('pm',bi).replace(/\s+/g,' ').trim(), pmRaw=pmTxt.replace(/\s/g,'').toUpperCase(), pmM=/^P[MN]?([0-9OILS|]{1,2})$/.exec(pmRaw);
+      const pmTxt=txt('pm',bi).replace(/\s+/g,' ').trim(), pmRaw=pmTxt.replace(/\s/g,'').toUpperCase().replace(/^PMA$/,it.big?'PM4':'PMA'), pmM=/^P[MN]?([0-9OILS|]{1,2})$/.exec(pmRaw);
       if(!pmM && /^PM ?[A-Z]{2,4}$/i.test(pmTxt)) r.pm=pmTxt.toUpperCase().replace(/^PM ?/,'PM ');
       else if(!pmM && /d[aạ]y|l[oớ]p|online|s[aâ]n/i.test(pmTxt)) r.pm = sim(pmTxt,'day tai lop')>=0.8 ? 'Dạy tại lớp' : pmTxt;
       else if(pmM){ const dg=fixDigits(pmM[1]); r.pm='PM'+dg;
         if(dg.length>1){ if(dg[0]===dg[1]) r.pm='PM'+dg[0]; r.flags.pm='OCR đọc "'+pmRaw+'" — kiểm tra số phòng'; }
         else if(r.pm!==pmRaw) r.fixed.pm='OCR đọc: '+pmRaw; } else { r.pm=pmRaw; r.flags.pm='Không đọc được phòng máy'; }
+      const pc=it.big && /^PM\d/.test(r.pm) && cells.pm && cells.pm[bi];
+      if(pc && pc.vop && pc.vop[0]<0.85 && !r.flags.pm && ((pc.raw||[])[0]||'').replace(/\D/g,'')!==r.pm.slice(2)){ r.flags.pm='Ảnh mờ, đọc không chắc (VietOCR: '+(pc.vo[0]||'—')+', eng: '+((pc.raw||[])[0]||'—')+') — kiểm tra số phòng'; delete r.fixed.pm; }
       // lớp
       let lopSuffix=''; let lTmp=lRaw.replace(/\s+/g,' ').trim();
       const sm=/^(\S+)\s+([A-ZĐ][A-ZĐ.\-]{1,}(?:\s*-\s*[A-ZĐ]+)?)$/.exec(lTmp); if(sm && /\d/.test(sm[1])){ lTmp=sm[1]; lopSuffix=' '+sm[2].replace(/\s+/g,''); }
@@ -1793,7 +1857,8 @@ self.onmessage = async e => { const m = e.data;
       if(!lopSep && (lm=/^([0-9OILSZBT|]{1,2})A([0-9OILSZBT|]{1,2})$/.exec(lop))){ lop=fx(lm[1])+'A'+fx(lm[2]); guess=/[TSZB]/.test(lm[1]+lm[2]); }
       else if(lopSep && (lm=/^([0-9OILSZBAT|])[.,:;\/lI1|]([0-9OILSZBT|]{1,2})$/.exec(lop)) && lop.length<=4){ lop=fx(lm[1])+lopSep+fx(lm[2]); guess=!/[.\/]/.test(lopRaw); }
       else if(lopSep && /^\d\d$/.test(lop)){ lop=lop[0]+lopSep+lop[1]; guess=true; }
-      const okLop = t => /^\d[.\/]\d{1,2}$/.test(t) || ((m=>m && +m[1]>=1 && +m[1]<=12)(/^(\d{1,2})A\d{1,2}$/.exec(t)));
+      const ok1 = t => /^\d{1,2}BT\d{1,2}$/.test(t) || /^\d[.\/]\d{1,2}$/.test(t) || ((m=>m && +m[1]>=1 && +m[1]<=12)(/^(\d{1,2})A\d{1,2}$/.exec(t)));
+      const okLop = t => !!t && t.split('+').every(ok1);          // lớp ghép: 7.11+7.16
       if(!lopSep && !okLop(lop) && (lm=/^(\d)\1A(\d{1,2})$/.exec(lop))){ lop=lm[1]+'A'+lm[2]; guess=true; }            // 77A6 → 7A6
       if(!lopSep && !okLop(lop) && (lm=/^(\d{1,2})A[LI|](\d{1,2})$/.exec(lopRaw.toUpperCase()))){ lop=lm[1]+'A'+lm[2]; guess=true; } // 6AL11 → 6A11
       if(!okLop(lop)) r.flags.lop='Lớp không đúng dạng (vd 8A7, 3.6, 4/7)';
@@ -1810,15 +1875,18 @@ self.onmessage = async e => { const m = e.data;
         else { r.flags.lop='Hai lần đọc khác nhau: '+lop+' / '+b2+' — kiểm tra'; lop=b2; }
       }
       // B4: VietOCR đọc lại ô lớp còn nghi ngờ — trùng với một trong hai lần kia thì nhận, đứng một mình thì vẫn tô vàng
-      const lc=cells.lop && cells.lop[bi]; let vl=((lc && lc.vo && lc.vo[0])||'').replace(/\s/g,'').toUpperCase().replace(/^[^0-9]+|[^0-9]+$/g,'');
-      if(lopSep) vl=vl.replace(/[.\/]/,lopSep).replace(/^(\d)(\d)$/,'$1'+lopSep+'$2');
-      if(lopSep==='/') vl=vl.replace(/^(\d)[1I|L](\d)$/,'$1/$2');        // dấu gạch bị đọc thành số 1: "517" → 5/7
+      const lc=cells.lop && cells.lop[bi], vRaw=(lc && lc.vo && lc.vo[0])||'', vl=lopVO(vRaw, lopSep);
       if(vl && okLop(vl) && !lopSuffix){
-        const l2=l2m && okLop(l2m[1]) ? l2m[1] : '', seen3='lich3: '+(lopRaw||'—')+', chỉ chữ số: '+(l2||'—')+', VietOCR: '+vl;
-        if(vl===lop1 || vl===l2){ delete r.flags.lop; if(vl!==lopRaw) r.fixed.lop='Hai trong ba lần đọc khớp nhau ('+seen3+')'; }
+        const l2=l2m && okLop(l2m[1]) ? l2m[1] : '', seen3=(it.big?'eng: ':'lich3: ')+(lopRaw||'—')+', chỉ chữ số: '+(l2||'—')+', VietOCR: '+vl;
+        // lớp ghép và lớp "6BT3": hai lần đọc kia mất dấu chấm, đọc BT thành 87 / 8T → so riêng phần chữ số
+        const so=t=>(t||'').toUpperCase().replace(/[B8]T/g,'87').replace(/\D/g,''), lan=/[+B]/.test(vl)||it.big ? [lopRaw, txt('lop2',bi)].some(t=>so(t)===so(vl)) : false;
+        if(vl===lop1 || vl===l2 || lan){ delete r.flags.lop; if(vl!==lopRaw) r.fixed.lop='Hai trong ba lần đọc khớp nhau ('+seen3+')'; }
+        else if(it.big && lc.vop[0]>=0.9 && !deNham(lopRaw, vl)){ delete r.flags.lop; r.fixed.lop='VietOCR đọc rõ ('+seen3+')'; }      // ảnh nhỏ: hai lần đọc kia thường ra rác, không đối chiếu được
         else { delete r.fixed.lop; r.flags.lop='Các lần đọc khác nhau ('+seen3+') — kiểm tra'; }
+        if(it.big && lc.vop[0]<0.8 && !(lan && lc.vop[0]>=0.6)){ delete r.fixed.lop; r.flags.lop='Ảnh mờ, đọc không chắc ('+seen3+') — kiểm tra'; }
         lop=vl;
       }
+      lop=lop.replace(/\s*\+\s*/g,' + ');
       r.lop=lop+lopSuffix;
       // giáo viên
       const g=pickName(cells.gv && cells.gv[bi], null, K);
@@ -1842,6 +1910,13 @@ self.onmessage = async e => { const m = e.data;
       rows.push(r);
       r._bi=bi;
     });
+    // ảnh nhỏ: khối lớp thường đi với số LV (khối 6 = LV1…) → dòng lệch với số đông thì tô vàng
+    if(it.big){ const V={}, kh=r=>(/^\d{1,2}(?=BT|A|[.\/])/.exec(r.lop)||[])[0], lv=r=>(/LV(\d)$/.exec(r.mon)||[])[1];
+      rows.forEach(r=>{ const a=lv(r), b=kh(r); if(a&&b){ V[a]=V[a]||{}; V[a][b]=(V[a][b]||0)+1; } });
+      rows.forEach(r=>{ const a=lv(r), b=kh(r); if(!a||!b) return; const n=V[a][b], all=Object.values(V[a]).reduce((p,v)=>p+v,0); if(all>=8 && n<=0.1*all){ r.flags.lop=r.flags.lop||'Khối '+b+' mà học LV'+a+', khác các dòng khác — kiểm tra lớp và môn'; delete r.fixed.lop; } });
+      // một lớp không thể học hai nơi cùng lúc (lớp ghép tách hai phòng thì được) → dòng lớp lẻ đụng dòng khác là dễ đọc nhầm số
+      rows.forEach(r=>{ if(!r.lop || !r.t0 || r.lop.includes('+') || r.flags.lop) return;
+        if(rows.some(q=>q!==r && q.d===r.d && q.t0===r.t0 && q.lop.split(' + ').includes(r.lop))){ r.flags.lop='Lớp '+r.lop+' có ở hai dòng cùng giờ — kiểm tra'; delete r.fixed.lop; } }); }
     mergeNewNames(rows);
     rows.forEach(r=>{ let i=0; r._nm.forEach(o=>{ o.v = o.f==='gv' ? r.gv : r._tgL[i++]; }); });
     // môn thiếu chữ đầu (vd "GS6 LV2"): ghép theo kiểu môn phổ biến trong ảnh
@@ -1867,7 +1942,7 @@ self.onmessage = async e => { const m = e.data;
     });
     it.rows=rows; applyPrev(it);      // B6: ô nghi ngờ mà giống hệt bản đã lưu / tuần trước → bỏ tô vàng
     // giai đoạn 2: nhớ bản trang đề xuất (trước khi soát) để biết lúc Lưu ô nào người dùng phải sửa
-    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>[f, txt(c,r._bi)])), w:Object.keys(r.flags), x:Object.keys(r.fixed), vo:Object.fromEntries(['lop','gv','tg'].filter(f=>cells[f] && cells[f][r._bi] && cells[f][r._bi].vo).map(f=>[f, cells[f][r._bi].vo.map((t,i)=>t||cells[f][r._bi].lines[i]).join('\n')])) }; });
+    rows.forEach(r=>{ r._o={ v:Object.fromEntries(SOAT_F.map(f=>[f, soatVal(r,f)])), raw:Object.fromEntries(Object.entries(SOAT_SRC).map(([f,c])=>{ const q=cells[c]&&cells[c][r._bi]; return [f, q&&q.l3 ? q.l3.join('\n') : txt(c,r._bi)]; })), w:Object.keys(r.flags), x:Object.keys(r.fixed), vo:Object.fromEntries(['lop','gv','tg'].filter(f=>cells[f] && cells[f][r._bi] && cells[f][r._bi].vo).map(f=>[f, cells[f][r._bi].vo.map((t,i)=>t||cells[f][r._bi].lines[i]).join('\n')])) }; });
     it._orig={rows:rows.slice(), sel:it.school.sel, name:it.school.name, weekStart:it.weekStart};
     it.notes=notes;
   }
@@ -2101,6 +2176,7 @@ self.onmessage = async e => { const m = e.data;
     const n=v=>it.rows.filter(r=>viewHas(r,{...it, view:v})).length, off=it.rows.length-it.rows.filter(r=>it.vis.has(r)).length;
     const nF=it.rows.reduce((a,r)=>a+Object.keys(r.fixed).length,0), nS=it.rows.filter(r=>r.stuck).length;
     el.innerHTML=`<span class="seg">${[['can','Cần xem'],['toi','Của tui'],['het','Tất cả']].map(([v,t])=>`<button data-act="view" data-v="${v}" class="${it.view===v?'on':''}">${t} (${n(v)})</button>`).join('')}</span>
+      ${it.big ? `<span class="w">⚠ Ảnh bị thu nhỏ (rộng ${it.wImg} px)${it.voN?'':', VietOCR không chạy nên đọc kém'}: soát kỹ số lớp. Có ảnh gốc / HD thì đọc đúng hơn</span>`:''}
       ${it.school.sel!=='__new' && it.school.score<0.8 ? '<span class="w">⚠ Kiểm tra lại tên trường</span>':''}
       ${nS?`<span class="w">⚠ ${nS} dòng có thể bị dính 2 dòng làm một</span>`:''}${nF?`<span class="f">${nF} ô đã tự sửa</span>`:''}
       ${off?`<span>Đang ẩn ${off} dòng, vẫn được lưu</span>`:''}`;
@@ -2295,7 +2371,7 @@ self.onmessage = async e => { const m = e.data;
         const gts=gtLines(f, rv, c.lines.length); if(!gts) return;   // số dòng chữ trong ô không khớp nhãn → bỏ
         const sf=DONG_SF[f], w=sf.some(x=>r._o.w.includes(x)), e=sf.some(x=>soatNorm(r._o.v[x])!==soatNorm(soatVal(r,x)));
         c.boxes.forEach((b,k)=>{ const gt=String(gts[k]||'').trim(); if(!gt) return;
-          const raw=String(c.lines[k]||'');
+          const raw=String((c.l3||c.lines)[k]||'');
           jobs.push({path:`${it._soatId}/${r._bi}_${f}_${k}.png`, b, row:{soat_id:it._soatId, week_start:it.weekStart, school:it.school.sel,
             f, bi:r._bi, k, gt, raw, vo:c.vo && c.vo[k] || null, vop:c.vo && c.vo[k] ? c.vop[k] : null, model:modelTag(it), sim:Math.round(sim(raw,gt)*1000)/1000, w, e}}); });
       });
