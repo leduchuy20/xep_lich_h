@@ -156,6 +156,7 @@
   .mbg{position:fixed;inset:0;background:rgba(15,23,42,.35);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
   .mbg.on{display:flex}
   .modal{background:#fff;border-radius:14px;max-width:440px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.2)}
+  .modal{max-height:calc(100vh - 32px);overflow:auto}
   .modal h3{margin:0 0 2px;font-size:19px}
   .modal .sch{font-size:13px;font-weight:600;margin-bottom:12px}
   .modal table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -173,6 +174,17 @@
   footer{color:var(--muted);font-size:12.5px;margin-top:40px}
   .err{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;padding:16px;border-radius:10px}
 
+  /* bảng sau khi Lưu: ca của tui đổi gì, có trùng không */
+  .kq .tuan{color:var(--muted);font-size:13.5px;margin:0 0 12px}
+  .kq h4{margin:16px 0 4px;font-size:14px}
+  .kq .warnbox{margin:12px 0 0;font-size:14px}
+  .kq ul{list-style:none;margin:0;padding:0;font-size:14px}
+  .kq li{display:grid;grid-template-columns:64px 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+  .kq li>b{color:var(--accent)} .kq li.do>b{color:var(--red)}
+  .kq li small{display:block;color:var(--muted);font-size:13px}
+  .kq .tin{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;font-size:13px;font-weight:600}
+  .kq .tin textarea{display:block;width:100%;margin-top:6px;font:inherit;font-weight:400;font-size:14px;line-height:1.45;padding:8px 10px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#fff;resize:vertical}
+  .kq .hang{flex-wrap:wrap}
   @media (max-width: 1020px){
     .wrap{padding:12px 16px 40px}
     header{margin-bottom:20px}
@@ -518,7 +530,7 @@
 
   /* ---------- modal ---------- */
   const mbg = document.getElementById('mbg'), modal = document.getElementById('modal');
-  mbg.onclick = e => { if(e.target===mbg) mbg.classList.remove('on'); };
+  mbg.onclick = e => { if(e.target===mbg && !modal.querySelector('.kq')) mbg.classList.remove('on'); };      // bảng sau khi Lưu chỉ hiện một lần → không đóng vì lỡ bấm ra ngoài
   document.addEventListener('keydown', e => { if(e.key==='Escape') mbg.classList.remove('on'); });
   function openSession(w, id){
     const s = w.sessions[id], S = sc(s.s), dt = parseD(s.d);
@@ -579,6 +591,16 @@
     return ['ok','Thoải mái'];
   }
 
+  // trùng giờ và sang trường gấp của MỘT ngày. act = ca của mình không bị nghỉ, xếp theo giờ. Dùng chung cho Lịch của tui và bảng sau khi Lưu
+  function xungDot(act){
+    const hit=[], gap=[]; let prev=null;
+    act.forEach((a,x)=>act.slice(x+1).forEach(b=>{ if(b.start<a.end) hit.push([a,b]); }));
+    stintsOf(act).forEach(x=>{ const free = prev ? x.start-prev.end-15 : 99; if(prev && prev.s!==x.s && free<30 && x.start>=prev.end) gap.push({p:prev, x, free}); prev=x; });
+    return {hit, gap};
+  }
+  const trungTxt = ([a,b]) => `lớp ${a.lop} (${sc(a.s).name}, ${a.t[0]}–${a.t[1]}) và lớp ${b.lop} (${sc(b.s).name}, ${b.t[0]}–${b.t[1]})`;
+  const gapTxt = ({p,x,free}) => `${free<0?'không kịp':`chỉ có ${dur(free)} để`} đi từ ${sc(p.s).name} (xong ${hhmm(p.end)}) sang ${sc(x.s).name} (có mặt ${hhmm(x.start-15)})`;
+
   /* ---------- MY VIEW ---------- */
   // câu trên cùng: buổi kế tiếp (hoặc đang dạy) trong tuần đang xem
   function nextHTML(mine, w){
@@ -611,9 +633,9 @@
     days.forEach((d,i)=>{
       const di=iso(d), list=mineAll.filter(s=>s.d===di);
       g += `<section class="ngay ${di===todayIso?'nay':''} ${di<todayIso?'qua':''} ${list.length?'':'nghi'} ${di<todayIso && list.length && iso(days[days.length-1])>=todayIso?'gon':''}" style="grid-column:${i+2}"><h3>${thu(d)}<span>${ddmm(d)}${di===todayIso?', hôm nay':''}</span>${di<todayIso && list.length?`<button class="xem" onclick="const m=this.closest('.ngay').classList.toggle('mo');this.textContent=m?'Thu lại':'Xem lại ${list.length} ca'">Xem lại ${list.length} ca</button>`:''}</h3>`;
-      const act=list.filter(s=>!s.cancel), hit=[];
-      act.forEach((a,x)=>act.slice(x+1).forEach(b=>{ if(b.start<a.end) hit.push([a,b]); }));
-      hit.forEach(([a,b])=>warns.push(`${thu(d)} trùng giờ: lớp ${esc(a.lop)} (${esc(sc(a.s).name)}, ${a.t[0]}–${a.t[1]}) và lớp ${esc(b.lop)} (${esc(sc(b.s).name)}, ${b.t[0]}–${b.t[1]})`));
+      const act=list.filter(s=>!s.cancel), xd=xungDot(act);
+      xd.hit.forEach(h=>warns.push(esc(`${thu(d)} trùng giờ: ${trungTxt(h)}`)));
+      xd.gap.forEach(h=>warns.push(esc(`${thu(d)} ${gapTxt(h)}`)));
       const blocks=[...stintsOf(act), ...stintsOf(list.filter(s=>s.cancel))]; let prev=null;
       const html=blocks.map(x=>{
         const S=sc(x.s), notes=w.notes.filter(n=>n.s===x.s && n.d===di);
@@ -622,7 +644,6 @@
         if(prev && prev.s!==x.s){
           const P=sc(prev.s), free=x.start-prev.end-15, [cls]=gapLevel(free);
           t=`<div class="di ${cls}">${free<0?`Thiếu ${dur(free)}, không kịp sang trường`:free<30?`Chỉ còn ${dur(free)} để sang trường`:`Có ${dur(free)} để sang trường`}${P.addr&&S.addr?`. <a href="${mapDir(P.addr,S.addr)}" target="_blank" rel="noopener">Chỉ đường</a>`:''}</div>`;
-          if(free<30 && x.start>=prev.end) warns.push(`${thu(d)} ${free<0?'không kịp':`chỉ có ${dur(free)} để`} đi từ ${esc(P.name)} (xong ${hhmm(prev.end)}) sang ${esc(S.name)} (có mặt ${hhmm(x.start-15)})`);
         }
         prev=x;
         return t+`<div class="khoi" style="${mau(S)}"><header><b>${esc(S.name)}</b><span>Có mặt ${hhmm(x.start-15)}</span>${S.addr?`<a href="${mapQ(S.addr)}" target="_blank" rel="noopener" title="${esc(S.addr)}" aria-label="Mở bản đồ tới ${esc(S.name)}">${PIN}</a>`:''}</header>
@@ -722,6 +743,74 @@
     mbg.classList.add('on');
   }
 
+  /* ---------- sau khi Lưu: ca của tui đổi gì, có trùng không ---------- */
+  // B, A = mọi ca của MỘT trường trong MỘT tuần, trước và sau khi Lưu → [{k:'them'|'bo'|'doi'|'nghi'|'lai'|'khac', a:ca cũ, b:ca mới, x:[chi tiết]}]
+  function soCa(B, A){
+    const mB=B.filter(s=>s.role), mA=A.filter(s=>s.role), out=[], t=s=>s.d+s.t.join('-'), lop=s=>norm(s.lop), pm=s=>norm(s.pm);
+    const vai=s=>s.role==='GV'?'dạy chính':'trợ giảng';
+    const ghep=(a,b)=>{ mB.splice(mB.indexOf(a),1); mA.splice(mA.indexOf(b),1);
+      if(a.cancel && b.cancel) return;
+      const x=[], doiGio=t(a)!==t(b);
+      if(b.cancel){ out.push({k:'nghi', a, b, x}); return; }
+      if(lop(a)!==lop(b)) x.push(`lớp ${a.lop} → ${b.lop}`);
+      if(pm(a)!==pm(b)) x.push(`phòng ${a.pm||'(trống)'} → ${b.pm||'(trống)'}`);
+      if(a.role!==b.role) x.push(`${vai(a)} → ${vai(b)}`);
+      if(norm(a.mon)!==norm(b.mon)) x.push(`môn ${a.mon} → ${b.mon}`);
+      if(doiGio) out.push({k:'doi', a, b, x}); else if(a.cancel) out.push({k:'lai', a, b, x}); else if(x.length) out.push({k:'khac', a, b, x}); };
+    // 1) cùng ngày giờ + lớp  2) cùng lớp, ngày giờ khác: ghép cặp gần nhau nhất trước  3) cùng ngày giờ + phòng, lớp khác
+    [...mB].forEach(a=>{ const b=mA.find(b=>t(a)===t(b) && lop(a)===lop(b)); if(b) ghep(a,b); });
+    const xa=(a,b)=>Math.abs(dayDiff(a.d,b.d))*1440+Math.abs(a.start-b.start);
+    mB.flatMap(a=>mA.filter(b=>lop(a)===lop(b)).map(b=>[a,b,xa(a,b)])).sort((p,q)=>p[2]-q[2]).forEach(([a,b])=>{ if(mB.includes(a) && mA.includes(b)) ghep(a,b); });
+    [...mB].forEach(a=>{ const b=mA.find(b=>t(a)===t(b) && pm(a)===pm(b)); if(b) ghep(a,b); });
+    const cung=(L,s)=>L.find(o=>t(o)===t(s) && lop(o)===lop(s));
+    mB.filter(a=>!a.cancel).forEach(a=>{ const o=cung(A,a); out.push({k:'bo', a, x:!o?['không còn trong lịch mới']:a.role==='GV'&&o.gv?[`giờ do ${o.gv} dạy`]:['ca vẫn có, không còn tên bạn']}); });
+    mA.filter(b=>!b.cancel).forEach(b=>{ const o=cung(B,b); out.push({k:'them', b, x:[vai(b)+(o&&b.role==='GV'&&o.gv?`, thay ${o.gv}`:'')]}); });
+    const o=r=>(r.b||r.a).d+(r.b||r.a).t[0];
+    return out.sort((p,q)=>o(p).localeCompare(o(q)));
+  }
+  // cu = DATA trước khi Lưu; L = [{start, sid}] vừa lưu. Có đổi / trùng / gấp mới thì mở bảng; trả về câu ngắn cho thông báo khi không có gì, null khi đã mở bảng
+  function baoLuu(cu, L){
+    const all=(D,st,sid)=>{ const w=D.weeks.find(w=>w.start===st); return w ? w.sessions.filter(s=>!sid || s.s===sid) : []; };
+    const gapOf=(D,st)=>{ const by={}; all(D,st).filter(s=>s.role && !s.cancel && s.d>=todayIso).sort((a,b)=>a.start-b.start||a.end-b.end).forEach(s=>(by[s.d]=by[s.d]||[]).push(s));
+      return Object.keys(by).sort().map(d=>({d, ...xungDot(by[d])})); };
+    const ngay=d=>{ const x=parseD(d); return `${thu(x)}, ${ddmm(x)}`; }, gio=s=>`${ngay(s.d)}, ${s.t[0]}–${s.t[1]}`;
+    todayIso=iso(new Date());
+    const tuan=[...new Set(L.map(g=>g.start))].sort().map(st=>{
+      const truong=L.filter(g=>g.start===st).map(g=>{ const B=all(cu,st,g.sid), A=all(DATA,st,g.sid); return {sid:g.sid, moi:!B.length, n:A.filter(s=>s.role&&!s.cancel).length, doi:B.length?soCa(B,A):[]}; });
+      const X=gapOf(DATA,st), old=new Set(gapOf(cu,st).flatMap(o=>o.gap.map(h=>o.d+gapTxt(h))));
+      return {st, truong, hit:X.flatMap(o=>o.hit.map(h=>({d:o.d,h}))), gap:X.flatMap(o=>o.gap.map(h=>({d:o.d,h,moi:!old.has(o.d+gapTxt(h))}))), con:iso(addDays(parseD(st),6))>=todayIso};
+    });
+    const nT=tuan.reduce((a,w)=>a+w.hit.length,0), nD=tuan.reduce((a,w)=>a+w.truong.reduce((b,t)=>b+t.doi.length,0),0), nG=tuan.reduce((a,w)=>a+w.gap.filter(g=>g.moi).length,0);
+    if(!nT && !nD && !nG){
+      const T=tuan.flatMap(w=>w.truong), n=T.reduce((a,t)=>a+t.n,0);
+      return (T.every(t=>t.moi) ? (n?` Bạn có ${n} ca ở ${T.length>1?'các trường':'trường'} vừa nhập`:' Bạn không có ca nào ở đó') : ' Ca của bạn không đổi')+(n && tuan.every(w=>w.con)?(tuan.some(w=>w.st<todayIso)?', từ hôm nay không trùng giờ.':', không trùng giờ.'):'.');
+    }
+    const TEN={them:'Thêm',bo:'Bỏ',doi:'Dời',nghi:'Nghỉ',lai:'Dạy lại',khac:'Đổi'};
+    const dong=r=>{ const s=r.b||r.a; let h=`Lớp ${s.lop}, ${gio(s)}`, x=[...r.x];
+      if(r.k==='doi'){ h=`Lớp ${s.lop}: ${gio(r.a)} → ${r.a.d===r.b.d?`${r.b.t[0]}–${r.b.t[1]}`:gio(r.b)}`; }
+      if(r.k==='them' && s.pm) x.unshift(s.pm);
+      if(r.k==='nghi'){ const w=DATA.weeks.find(w=>w.sessions.includes(s)); x=w?w.notes.filter(n=>n.s===s.s && n.d===s.d && n.cancel).map(n=>n.text):[]; }
+      return `<li class="${r.k==='bo'||r.k==='nghi'?'do':''}"><b>${TEN[r.k]}</b><span>${esc(h)}${x.length?`<small>${esc(x.join(', '))}</small>`:''}</span></li>`; };
+    const tin=tuan.map(w=>{ const ds=[...w.hit.map(o=>`- ${ngay(o.d)}: trùng giờ ${trungTxt(o.h)}`), ...w.gap.filter(o=>o.h.free<0).map(o=>`- ${ngay(o.d)}: ${gapTxt(o.h)}`)];
+      return ds.length ? `Lịch dạy của em (${window.LICH.me}) tuần ${ddmm(parseD(w.st))} – ${ddmm(addDays(parseD(w.st),6))} đang bị vướng:\n${ds.join('\n')}` : ''; }).filter(Boolean).join('\n\n');
+    modal.innerHTML=`<div class="kq"><button class="x" aria-label="Đóng">×</button>
+      <h3>${nT?'Lịch của bạn bị trùng giờ':nD?'Lịch của bạn có thay đổi':'Có chỗ sang trường gấp'}</h3>
+      ${tuan.map(w=>`<p class="tuan">Tuần ${ddmm(parseD(w.st))} – ${ddmm(addDays(parseD(w.st),6))}, lịch đã được lưu</p>
+        ${w.hit.length||w.gap.length?`<div class="warnbox">${w.hit.map(o=>`<div>${esc(`${ngay(o.d)} trùng giờ: ${trungTxt(o.h)}`)}</div>`).join('')}${w.gap.map(o=>`<div>${esc(`${ngay(o.d)} ${gapTxt(o.h)}`)}</div>`).join('')}</div>`:''}
+        ${w.truong.map(t=>t.doi.length?`<h4>${esc(sc(t.sid).name)}</h4><ul>${t.doi.map(dong).join('')}</ul>`:t.moi&&t.n?`<h4>${esc(sc(t.sid).name)}</h4><ul><li><b>Mới</b><span>${t.n} ca của bạn</span></li></ul>`:'').join('')}`).join('')}
+      ${tin?`<div class="tin"><label for="kqTin">Tin nhắn báo trung tâm, sửa lại nếu cần</label><textarea id="kqTin" rows="${Math.min(9,tin.split('\n').length+4)}">${esc(tin+'\nNhờ anh/chị xem lại giúp em ạ.')}</textarea></div>`:''}
+      <div class="hang">${tin?'<button class="btn" data-k="chep">Chép tin nhắn</button>':''}<span class="sp"></span><button class="btn primary" data-k="xem">Xem lịch của tui</button></div></div>`;
+    const dong2=()=>mbg.classList.remove('on');
+    modal.querySelector('.x').onclick=dong2;
+    modal.querySelector('[data-k=xem]').onclick=()=>{ dong2(); tab='me'; store.set('lich_tab',tab); render(); };
+    const c=modal.querySelector('[data-k=chep]');
+    if(c) c.onclick=async()=>{ const o=modal.querySelector('#kqTin'); let ok=false;
+      try{ await navigator.clipboard.writeText(o.value); ok=true; }catch(e){ o.focus(); o.select(); try{ ok=document.execCommand('copy'); }catch(e2){} }      // file:// và trình duyệt cũ không có clipboard
+      c.textContent = ok ? 'Đã chép' : 'Chưa chép được, hãy bấm Ctrl+C'; setTimeout(()=>{ c.textContent='Chép tin nhắn'; },2500); };
+    mbg.classList.add('on'); modal.scrollTop=0;
+    return null;
+  }
+
   /* ---------- render ---------- */
   function render(){
     today = new Date(); todayIso = iso(today);
@@ -742,7 +831,7 @@
   }
   window.LichApp = {
     get DATA(){ return DATA; }, get me(){ return L.me; },
-    loadOverlay, saveOverlay, clearOverlay, clean, gopTruong, tenNgan,
+    loadOverlay, saveOverlay, clearOverlay, clean, gopTruong, tenNgan, soCa, baoLuu,
     refresh(start){ rebuild(); if(start){ const i=weeks.findIndex(w=>w.start===start); if(i>=0) wi=i; } render(); },
     h:{ esc, parseD, iso, addDays, toMin, hhmm, thu, ddmm, sc, tint, norm }
   };
@@ -2316,13 +2405,15 @@ self.onmessage = async e => { const m = e.data;
     ov.weeks.sort((a,b)=>a.start.localeCompare(b.start));
     soatEnqueue(ready);   // trước saveOverlay → cùng đợt đồng bộ cloud
     let dj=[]; try{ dj=ready.flatMap(it=>[...dongJobs(it), ...titleDong(it)]); }catch(e){ console.error('dong', e); }   // ảnh dòng (giai đoạn 3) — cắt sau, chạy nền
-    if(!A.saveOverlay(ov)){ msg.textContent='Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?). Hãy dùng nút "Ghi ra lich_data.js".'; }
+    const luu=A.saveOverlay(ov);
+    if(!luu){ msg.textContent='Không lưu được vào trình duyệt (bộ nhớ trình duyệt bị chặn?). Hãy dùng nút "Ghi ra lich_data.js".'; }
     const first=Object.values(groups)[0];
     items.forEach(i=>i.saved=true);
     closeImp(true);
     if(dj.length) setTimeout(()=>dongEnqueue(dj), 50);
     A.refresh(first && first.start);
-    toast(`Đã thêm ${ready.reduce((a,i)=>a+i.rows.filter(r=>r.keep).length,0)} tiết vào lịch.` + (window.LichSync && window.LichSync.on ? ' Đang đưa lên cloud…' : ' Nhớ bấm "Ghi ra lich_data.js" để lưu hẳn vào file.'));
+    let bao=''; if(luu) try{ bao=A.baoLuu(D, Object.values(groups)); }catch(e){ console.error('baoLuu', e); }      // D = lịch trước khi Lưu; lỗi ở đây không được chặn Lưu
+    if(bao!==null) toast(`Đã thêm ${ready.reduce((a,i)=>a+i.rows.filter(r=>r.keep).length,0)} tiết vào lịch.` + bao + (window.LichSync && window.LichSync.on ? ' Đang đưa lên cloud…' : ' Nhớ bấm "Ghi ra lich_data.js" để lưu hẳn vào file.'));
   };
 
   /* ---------- 6. Ghi ra file + thanh nhắc ---------- */
